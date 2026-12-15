@@ -1,60 +1,90 @@
 const OpenAI = require('openai');
 
-// 多模型客户端工厂
-function createClient(baseURL, apiKey) {
-  return new OpenAI({
-    baseURL: baseURL || process.env.OPENAI_BASE_URL,
-    apiKey: apiKey || process.env.OPENAI_API_KEY,
-  });
+// 客户端工厂；测试时可用 setClientFactory 换成假的客户端
+let clientFactory = (baseURL, apiKey) => new OpenAI({
+  baseURL: baseURL || process.env.OPENAI_BASE_URL,
+  apiKey: apiKey || process.env.OPENAI_API_KEY,
+});
+
+function setClientFactory(fn) {
+  clientFactory = fn;
 }
 
 /**
- * 调用大模型生成辩论发言
- * @param {Object} options
- * @param {string} options.systemPrompt - 系统提示词（辩手角色设定）
- * @param {Array}  options.history - 历史对话记录 [{role, content}]
- * @param {string} options.userMessage - 本轮用户指令
- * @param {Object} options.config - 模型配置 {model, baseURL, apiKey, temperature}
- * @param {Function} options.onChunk - 流式回调函数
- * @returns {Promise<string>} 生成的发言内容
+ * 不同厂商的额外参数。DeepSeek 默认开启思考模式，辩论发言不需要，关掉以降低延迟。
+ * 只对 DeepSeek 发送，其他厂商会拒绝不认识的参数。
+ */
+function providerExtras(baseURL) {
+  const url = baseURL || process.env.OPENAI_BASE_URL || '';
+  if (url.includes('deepseek.com')) return { thinking: { type: 'disabled' } };
+  return {};
+}
+
+/**
+ * 一次流式对话调用，支持工具调用。
+ * 把流里分散的 tool_calls 片段按 index 拼回完整调用。
+ *
+ * @returns {Promise<{content:string, reasoning_content?:string, tool_calls:Array}>}
+ */
+async function chatStream({ messages, tools, toolChoice, config = {}, onDelta, maxTokens = 2048, temperature }) {
+  const client = clientFactory(config.baseURL, config.apiKey);
+  const model = config.model || process.env.DEFAULT_MODEL || 'deepseek-flash';
+
+  const params = {
+    model,
+    messages,
+    temperature: temperature ?? config.temperature ?? 0.8,
+    max_tokens: maxTokens,
+    stream: true,
+    ...providerExtras(config.baseURL),
+  };
+  if (tools && tools.length > 0) {
+    params.tools = tools;
+    if (toolChoice) params.tool_choice = toolChoice;
+  }
+
+  const stream = await client.chat.completions.create(params);
+
+  let content = '';
+  let reasoning = '';
+  const calls = [];
+
+  for await (const chunk of stream) {
+    const delta = chunk.choices?.[0]?.delta;
+    if (!delta) continue;
+
+    if (delta.reasoning_content) reasoning += delta.reasoning_content;
+
+    if (delta.content) {
+      content += delta.content;
+      onDelta?.({ content: delta.content, full: content });
+    }
+
+    for (const tc of delta.tool_calls || []) {
+      const i = tc.index ?? calls.length;
+      if (!calls[i]) calls[i] = { id: '', type: 'function', function: { name: '', arguments: '' } };
+      if (tc.id) calls[i].id = tc.id;
+      if (tc.function?.name) calls[i].function.name += tc.function.name;
+      if (tc.function?.arguments) calls[i].function.arguments += tc.function.arguments;
+    }
+  }
+
+  const result = { content, tool_calls: calls.filter(Boolean) };
+  if (reasoning) result.reasoning_content = reasoning;
+  return result;
+}
+
+/**
+ * 不带工具的普通生成，保留给辩题分析等场景。
  */
 async function generateSpeech({ systemPrompt, history, userMessage, config, onChunk }) {
-  const client = createClient(config?.baseURL, config?.apiKey);
-  const model = config?.model || process.env.DEFAULT_MODEL || 'deepseek-chat';
-
   const messages = [
     { role: 'system', content: systemPrompt },
     ...(history || []),
     { role: 'user', content: userMessage },
   ];
-
-  if (onChunk) {
-    const stream = await client.chat.completions.create({
-      model,
-      messages,
-      temperature: config?.temperature ?? 0.8,
-      max_tokens: 2048,
-      stream: true,
-    });
-
-    let fullContent = '';
-    for await (const chunk of stream) {
-      const delta = chunk.choices[0]?.delta?.content || '';
-      if (delta) {
-        fullContent += delta;
-        onChunk({ content: delta, full: fullContent });
-      }
-    }
-    return fullContent;
-  } else {
-    const response = await client.chat.completions.create({
-      model,
-      messages,
-      temperature: config?.temperature ?? 0.8,
-      max_tokens: 2048,
-    });
-    return response.choices[0].message.content;
-  }
+  const { content } = await chatStream({ messages, config, onDelta: onChunk });
+  return content;
 }
 
-module.exports = { generateSpeech };
+module.exports = { chatStream, generateSpeech, setClientFactory, providerExtras };

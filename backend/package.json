@@ -1,11 +1,12 @@
 {
   "name": "debate-arena-backend",
   "version": "1.0.0",
-  "description": "AI辩论竞技场 - 后端服务",
+  "description": "AI辩论竞技场 - 后端服务（多角色辩论 Agent）",
   "main": "src/index.js",
   "scripts": {
     "start": "node src/index.js",
-    "dev": "nodemon src/index.js"
+    "dev": "nodemon src/index.js",
+    "test": "node --test \"test/*.test.js\""
   },
   "dependencies": {
     "cors": "^2.8.5",
