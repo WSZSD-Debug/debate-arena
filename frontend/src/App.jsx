@@ -1,8 +1,8 @@
-import { useState, useEffect, useRef, useCallback } from 'react';
-import { analyzeTopic as analyzeTopicSSE, searchMaterials as searchMaterialsSSE, runNextRound, runAllRounds, createDebate, getStyles, getPositions } from './services/api';
+import { useState, useEffect, useRef } from 'react';
+import { analyzeTopic as analyzeTopicSSE, searchMaterials as searchMaterialsSSE, runNextRound, runAllRounds, createDebate, getStyles, getPositions, getHealth } from './services/api';
 
 const MODEL_PRESETS = {
-  deepseek: { label: 'DeepSeek', baseURL: 'https://api.deepseek.com/v1', model: 'deepseek-chat' },
+  deepseek: { label: 'DeepSeek', baseURL: 'https://api.deepseek.com', model: 'deepseek-flash' },
   openai: { label: 'OpenAI', baseURL: 'https://api.openai.com/v1', model: 'gpt-4o' },
   moonshot: { label: 'Moonshot', baseURL: 'https://api.moonshot.cn/v1', model: 'moonshot-v1-8k' },
 };
@@ -22,6 +22,10 @@ function App() {
   const [analysis, setAnalysis] = useState(null);
   const [materials, setMaterials] = useState([]);
   const [materialKeyword, setMaterialKeyword] = useState([]);
+  const [materialsMeta, setMaterialsMeta] = useState(null); // { mode, droppedCount }
+  const [researchSteps, setResearchSteps] = useState([]);
+  const [webSearch, setWebSearch] = useState(null); // 后端配置的搜索服务名，null 表示未配置
+  const [allowWebSearch, setAllowWebSearch] = useState(true);
 
   // 赛制配置
   const [rounds, setRounds] = useState([
@@ -41,12 +45,14 @@ function App() {
   const [streamingContent, setStreamingContent] = useState('');
   const [debating, setDebating] = useState(false);
   const [currentRound, setCurrentRound] = useState(0);
+  const [toolSteps, setToolSteps] = useState([]); // 当前发言中的工具调用
   const streamRef = useRef(null);
 
-  // 初始化加载辩手风格和辩位
+  // 初始化加载辩手风格、辩位和后端能力
   useEffect(() => {
     getStyles().then(r => setStyles(r.styles || [])).catch(() => {});
     getPositions().then(r => setPositions(r.positions || [])).catch(() => {});
+    getHealth().then(r => setWebSearch(r.webSearch || null)).catch(() => {});
   }, []);
 
   // 保存 API Key
@@ -92,16 +98,23 @@ function App() {
     });
   };
 
-  // 搜索材料
+  // 资料研究 Agent：联网搜索并整理带来源的材料
   const handleSearchMaterials = () => {
     if (!topic.trim()) return;
     setLoading(true);
     setMaterials([]);
+    setMaterialsMeta(null);
+    setResearchSteps([]);
 
     searchMaterialsSSE(topic, getModelConfig(), (type, data) => {
-      if (type === 'done') {
+      if (type === 'tool_call') {
+        setResearchSteps(prev => [...prev, { ...data, summary: null }]);
+      } else if (type === 'tool_result') {
+        setResearchSteps(prev => prev.map((s, i) => (i === prev.length - 1 ? { ...s, summary: data.summary } : s)));
+      } else if (type === 'done') {
         setMaterials(data.materials || []);
         setMaterialKeyword(data.searchKeywords || []);
+        setMaterialsMeta({ mode: data.mode, droppedCount: data.droppedCount || 0, parseError: data.parseError });
         setLoading(false);
       } else if (type === 'error') {
         handleServiceError('材料搜索', data);
@@ -140,17 +153,57 @@ function App() {
     setStreamingContent('');
 
     try {
-      const materialsForDebate = materials.map(m => ({ title: m.title, content: m.content }));
-      await createDebate({
+      // 研究得到的材料：要点 + 原文摘录 + 网址一起放进资料库，辩手检索时能看到原文
+      const materialsForDebate = materials.map(m => {
+        const src = m.sources?.[0];
+        const excerpt = (m.sources || []).map(s => s.excerpt).filter(Boolean).join('\n');
+        return {
+          title: m.title,
+          content: excerpt ? `${m.content}\n原文摘录：${excerpt}` : m.content,
+          url: src?.url,
+          origin: m.verified ? 'research' : 'user',
+        };
+      });
+      const res = await createDebate({
         id, topic,
         rounds: rounds.map(r => ({ ...r, timeLimit: Number(r.timeLimit) })),
         materials: materialsForDebate,
         modelConfig: getModelConfig(),
+        allowWebSearch,
       });
+      if (res.error) throw new Error(res.error);
 
       setTab('arena');
     } catch (e) {
       alert('创建辩论失败: ' + e.message);
+    }
+  };
+
+  // 处理一场辩论的 SSE 事件；stopOnRoundEnd 为 true 时单轮结束即解除"进行中"
+  const handleDebateEvent = (type, data, stopOnRoundEnd) => {
+    if (type === 'round_start') {
+      setCurrentRound(data.round);
+      setStreamingContent('');
+      setToolSteps([]);
+    } else if (type === 'step_start') {
+      // 新的一步：丢掉模型在调用工具前说的过渡语
+      setStreamingContent('');
+    } else if (type === 'tool_call') {
+      setToolSteps(prev => [...prev, { name: data.name, args: data.args, summary: null }]);
+    } else if (type === 'tool_result') {
+      setToolSteps(prev => prev.map((s, i) => (i === prev.length - 1 ? { ...s, summary: data.summary } : s)));
+    } else if (type === 'chunk') {
+      setStreamingContent(data.full);
+    } else if (type === 'round_end') {
+      setDebateHistory(prev => [...prev, data]);
+      setStreamingContent('');
+      setToolSteps([]);
+      if (stopOnRoundEnd) setDebating(false);
+    } else if (type === 'done') {
+      setDebating(false);
+    } else if (type === 'error') {
+      handleServiceError('辩论', data);
+      setDebating(false);
     }
   };
 
@@ -159,48 +212,14 @@ function App() {
     if (!debateId || debating) return;
     setDebating(true);
     setStreamingContent('');
-
-    runNextRound(debateId, (type, data) => {
-      if (type === 'round_start') {
-        setCurrentRound(data.round);
-        setStreamingContent('');
-      } else if (type === 'chunk') {
-        setStreamingContent(data.full);
-      } else if (type === 'round_end') {
-        setDebateHistory(prev => [...prev, data]);
-        setStreamingContent('');
-        setDebating(false);
-      } else if (type === 'done') {
-        setDebating(false);
-      } else if (type === 'error') {
-        handleServiceError('辩论', data);
-        setDebating(false);
-      }
-    });
+    runNextRound(debateId, (type, data) => handleDebateEvent(type, data, true));
   };
 
-  // 自动运行全部
+  // 自动运行剩余全部轮次（已完成的轮次保留）
   const handleRunAll = () => {
     if (!debateId || debating) return;
     setDebating(true);
-    setDebateHistory([]);
-
-    runAllRounds(debateId, (type, data) => {
-      if (type === 'round_start') {
-        setCurrentRound(data.round);
-        setStreamingContent('');
-      } else if (type === 'chunk') {
-        setStreamingContent(data.full);
-      } else if (type === 'round_end') {
-        setDebateHistory(prev => [...prev, data]);
-        setStreamingContent('');
-      } else if (type === 'done') {
-        setDebating(false);
-      } else if (type === 'error') {
-        handleServiceError('辩论', data);
-        setDebating(false);
-      }
-    });
+    runAllRounds(debateId, (type, data) => handleDebateEvent(type, data, false));
   };
 
   // 滚动到最新发言
@@ -292,8 +311,9 @@ function App() {
             <div className="card">
               <div className="spinner">
                 <div className="spinner-dot" /><div className="spinner-dot" /><div className="spinner-dot" />
-                <span>AI 正在分析中，请稍候...</span>
+                <span>{researchSteps.length > 0 ? '资料研究 Agent 正在联网搜索...' : 'AI 正在分析中，请稍候...'}</span>
               </div>
+              <ToolSteps steps={researchSteps} />
             </div>
           )}
 
@@ -356,24 +376,44 @@ function App() {
           )}
 
           {/* 材料搜索结果 */}
+          {materialsMeta?.mode === 'model_only' && !loading && (
+            <div className="notice warn">
+              后端未配置联网搜索，以下材料由模型凭记忆生成，<b>未经检索验证</b>，使用前请自行核实。
+            </div>
+          )}
+          {materialsMeta?.parseError && !loading && (
+            <div className="notice warn">模型没有按格式输出材料，请重试。</div>
+          )}
           {materials.length > 0 && (
             <div className="card">
               <h3 className="card-title">相关资料</h3>
               {materialKeyword.length > 0 && (
                 <div style={{ marginBottom: '16px' }}>
-                  <span style={{ fontSize: '13px', color: '#64748b' }}>搜索关键词：</span>
+                  <span style={{ fontSize: '13px', color: '#64748b' }}>{materialsMeta?.mode === 'web' ? '实际搜索词：' : '建议搜索词：'}</span>
                   {materialKeyword.map((k, i) => <span key={i} className="tag">{k}</span>)}
                 </div>
+              )}
+              {materialsMeta?.droppedCount > 0 && (
+                <div className="notice">已丢弃 {materialsMeta.droppedCount} 条找不到搜索来源的材料。</div>
               )}
               <div className="materials-grid">
                 {materials.map((m, i) => (
                   <div key={i} className="material-card">
-                    <div className="mat-type">{m.type}</div>
+                    <div className="mat-type">
+                      {m.type}
+                      {m.verified ? <span className="badge ok">有来源</span> : <span className="badge warn">未验证</span>}
+                    </div>
                     <div className="mat-title">{m.title}</div>
                     <div className="mat-content">{m.content}</div>
                     <div className="mat-usage">用法：{m.usage}</div>
+                    {m.sources?.map(s => (
+                      <a key={s.id} className="source-link" href={s.url} target="_blank" rel="noreferrer">↗ {s.title}</a>
+                    ))}
                   </div>
                 ))}
+              </div>
+              <div style={{ fontSize: '13px', color: '#64748b', marginTop: '12px' }}>
+                创建辩论时，这些材料会放进本场资料库，辩手发言前会检索并用 [S编号] 引用。
               </div>
             </div>
           )}
@@ -406,7 +446,6 @@ function App() {
           <div className="card">
             <h3 className="card-title">辩论轮次配置</h3>
             {rounds.map((round, idx) => {
-              const pos = positions.find(p => p.id === round.position);
               const sty = styles.find(s => s.id === round.styleId);
               return (
                 <div key={idx} className="round-item">
@@ -437,13 +476,18 @@ function App() {
               + 添加轮次
             </button>
 
-            <div style={{ marginTop: '24px', display: 'flex', gap: '12px' }}>
+            <div style={{ marginTop: '24px', display: 'flex', gap: '12px', alignItems: 'center', flexWrap: 'wrap' }}>
               <button className="btn btn-primary" onClick={handleStartDebate}>
                 创建并开始辩论
               </button>
-              <span style={{ fontSize: '13px', color: '#64748b', alignSelf: 'center' }}>
-                共 {rounds.length} 轮
+              <span style={{ fontSize: '13px', color: '#64748b' }}>
+                共 {rounds.length} 轮 · 资料库 {materials.length} 条
               </span>
+              <label style={{ fontSize: '13px', color: webSearch ? '#94a3b8' : '#475569', display: 'flex', gap: '6px', alignItems: 'center' }}>
+                <input type="checkbox" checked={allowWebSearch && !!webSearch} disabled={!webSearch}
+                  onChange={e => setAllowWebSearch(e.target.checked)} />
+                辩手可联网搜索{webSearch ? `（${webSearch}，每轮最多 2 次）` : '（后端未配置搜索 Key）'}
+              </label>
             </div>
 
             {/* 辩论预设模板 */}
@@ -513,24 +557,27 @@ function App() {
                         <div className="speech-style">{record.style} · 第{record.round}轮</div>
                       </div>
                     </div>
+                    <ToolSteps steps={record.toolCalls} collapsed />
                     <div className="speech-content">{record.content}</div>
+                    <Citations record={record} />
                   </div>
                 ))}
 
-                {debating && streamingContent && (
+                {debating && (streamingContent || toolSteps.length > 0) && (
                   <div className="speech-bubble">
                     <div className="speech-header">
                       <div className="speech-avatar affirmative" style={{ opacity: 0.6 }}>...</div>
                       <div>
                         <div className="speech-speaker">发言中...</div>
-                        <div className="speech-style">AI 正在生成</div>
+                        <div className="speech-style">{streamingContent ? 'AI 正在生成' : 'Agent 正在查资料'}</div>
                       </div>
                     </div>
-                    <div className="speech-content streaming cursor-blink">{streamingContent}</div>
+                    <ToolSteps steps={toolSteps} />
+                    {streamingContent && <div className="speech-content streaming cursor-blink">{streamingContent}</div>}
                   </div>
                 )}
 
-                {debating && !streamingContent && (
+                {debating && !streamingContent && toolSteps.length === 0 && (
                   <div className="spinner" style={{ padding: '30px' }}>
                     <div className="spinner-dot" /><div className="spinner-dot" /><div className="spinner-dot" />
                     <span>准备第 {currentRound + 1} 轮发言...</span>
@@ -573,6 +620,51 @@ function App() {
         </div>
       )}
     </>
+  );
+}
+
+const TOOL_LABELS = { web_search: '联网搜索', search_library: '检索资料库' };
+
+/** 展示 Agent 的工具调用过程；collapsed 时折叠成一行，点开看详情 */
+function ToolSteps({ steps, collapsed }) {
+  if (!steps || steps.length === 0) return null;
+  const list = (
+    <ul className="tool-steps">
+      {steps.map((s, i) => (
+        <li key={i}>
+          <span className="tool-name">{TOOL_LABELS[s.name] || s.name}</span>
+          <span className="tool-query">{s.args?.query || JSON.stringify(s.args)}</span>
+          <span className="tool-summary">{s.summary ? `→ ${s.summary}` : '…'}</span>
+        </li>
+      ))}
+    </ul>
+  );
+  if (!collapsed) return list;
+  return (
+    <details className="tool-details">
+      <summary>Agent 调用了 {steps.length} 次工具</summary>
+      {list}
+    </details>
+  );
+}
+
+/** 发言引用的来源；编造的编号单独提示 */
+function Citations({ record }) {
+  const sources = record.citations || [];
+  const invalid = record.invalidCitations || [];
+  if (sources.length === 0 && invalid.length === 0) return null;
+  return (
+    <div className="citations">
+      {sources.map(s => (
+        <div key={s.id} className="citation">
+          <span className="cite-id">[{s.id}]</span>
+          {s.url ? <a href={s.url} target="_blank" rel="noreferrer">{s.title}</a> : <span>{s.title}</span>}
+        </div>
+      ))}
+      {invalid.length > 0 && (
+        <div className="citation invalid">⚠ 资料库中不存在的引用：{invalid.join('、')}（模型编造）</div>
+      )}
+    </div>
   );
 }
 

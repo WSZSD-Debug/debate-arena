@@ -25,7 +25,7 @@ const providers = {
     envKey: 'BOCHA_API_KEY',
     async search(query, { count = 5, apiKey }) {
       const json = await postJSON(
-        'https://api.bochaai.com/v1/web-search',
+        `${process.env.BOCHA_BASE_URL || 'https://api.bochaai.com'}/v1/web-search`,
         { query, summary: true, freshness: 'noLimit', count },
         { Authorization: `Bearer ${apiKey}` },
       );
