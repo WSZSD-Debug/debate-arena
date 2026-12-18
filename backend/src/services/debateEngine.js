@@ -148,7 +148,15 @@ ${this.buildToolRules(toolset.names)}
       : `以下是之前的辩论记录：\n\n${this.buildHistorySummary(state.history)}\n\n现在轮到${position.label}发言。请根据辩位要求，针对对方观点进行发言。`;
 
     const emit = (type, data) => onChunk?.({ type, data });
-    emit('round_start', { round: roundNo, total: state.rounds.length, position: position.label, style: style.name, tools: toolset.names });
+    // positionId 供实时房间区分正反方 / 辩位（position 仍是中文标签，如「正方一辩」）
+    emit('round_start', {
+      round: roundNo,
+      total: state.rounds.length,
+      position: position.label,
+      positionId: roundConfig.position,
+      style: style.name,
+      tools: toolset.names,
+    });
 
     let result;
     try {

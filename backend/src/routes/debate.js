@@ -3,6 +3,7 @@ const router = express.Router();
 const debateEngine = require('../services/debateEngine');
 const { getAllStyles, getAllPositions } = require('../data/debaterStyles');
 const { streamSSE } = require('../utils/sse');
+const roomHub = require('../realtime/roomHub');
 
 const MAX_ROUNDS = 20;
 const MAX_MATERIALS = 50;
@@ -39,7 +40,8 @@ router.post('/create', (req, res) => {
       title: String(m.title || '未命名资料').slice(0, 200),
       content: m.content.slice(0, MAX_MATERIAL_CHARS),
       url: typeof m.url === 'string' && /^https?:\/\//.test(m.url) ? m.url : undefined,
-      origin: m.origin === 'research' ? 'research' : 'user',
+      // prep：来自备赛模块「用备赛资料开赛」的共享资料（不传时仍是 user/research，行为不变）
+      origin: m.origin === 'research' ? 'research' : m.origin === 'prep' ? 'prep' : 'user',
     }));
 
   const debate = debateEngine.createDebate(id, {
@@ -49,26 +51,39 @@ router.post('/create', (req, res) => {
     modelConfig: modelConfig || {},
     allowWebSearch: allowWebSearch !== false,
   });
-  res.json({ success: true, debate: debateEngine.serialize(debate) });
+
+  // 同时创建实时房间；room.code / hostToken 仅在此响应返回（公共接口不再暴露 hostToken）
+  // 允许 ?code= 显式指定房间码（测试方便；body.code 也兼容）；非法/冲突则自动生成
+  const explicitCode = req.query.code || (req.body && req.body.code);
+  const room = roomHub.createRoomForDebate(debate.id, { code: explicitCode });
+  res.json({
+    success: true,
+    debate: debateEngine.serialize(debate),
+    room: room || undefined,
+  });
 });
 
-// 执行单轮（SSE）
+// 执行单轮（SSE，旧接口）：保持原事件输出 + 末尾 done；同时把事件广播给房间订阅者
 router.post('/:id/next-round', (req, res) => {
   if (!debateEngine.getDebate(req.params.id)) return res.status(404).json({ error: '辩论不存在' });
-  streamSSE(res, send => debateEngine.runRound(req.params.id, ({ type, data }) => send(type, data)));
+  // 确保房间存在，以便旧接口触发时房间订阅者也能收到广播（惰性建房间）
+  roomHub.ensureRoom(req.params.id);
+  streamSSE(res, send => roomHub.runNext(req.params.id, { onLegacyEvent: send }));
 });
 
-// 自动运行剩余全部轮次（SSE）
+// 自动运行剩余全部轮次（SSE，旧接口）：保持原输出 + 末尾 done；房间另广播 state/done
 router.post('/:id/run-all', (req, res) => {
   if (!debateEngine.getDebate(req.params.id)) return res.status(404).json({ error: '辩论不存在' });
+  roomHub.ensureRoom(req.params.id);
   streamSSE(res, async send => {
-    await debateEngine.runAllRounds(req.params.id, ({ type, data }) => send(type, data));
-    return { message: '全部轮次已完成' };
+    const result = await roomHub.runAll(req.params.id, { onLegacyEvent: send });
+    return result ?? { message: '全部轮次已完成' };
   });
 });
 
 router.delete('/:id', (req, res) => {
   debateEngine.deleteDebate(req.params.id);
+  roomHub.deleteRoom(req.params.id); // 清理房间：结束 SSE、清空内存状态
   res.json({ success: true });
 });
 

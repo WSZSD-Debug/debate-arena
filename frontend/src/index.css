@@ -23,9 +23,14 @@ body {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 16px 32px;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 14px 32px;
   background: linear-gradient(135deg, #111827, #1a1f35);
   border-bottom: 1px solid #2a3050;
+  position: sticky;
+  top: 0;
+  z-index: 40;
 }
 
 .navbar-brand {
@@ -40,6 +45,50 @@ body {
 .navbar-tabs {
   display: flex;
   gap: 4px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.nav-badge {
+  margin-left: 6px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 500;
+  color: #c4b5fd;
+  background: rgba(139, 92, 246, 0.18);
+  border: 1px solid rgba(139, 92, 246, 0.35);
+  vertical-align: middle;
+}
+
+.nav-sep {
+  width: 1px;
+  height: 20px;
+  background: #2a3050;
+  margin: 0 6px;
+}
+
+@media (max-width: 720px) {
+  .navbar {
+    padding: 12px 16px;
+  }
+  .navbar-brand {
+    font-size: 18px;
+  }
+  .navbar-tabs {
+    width: 100%;
+    gap: 2px;
+  }
+  .navbar-tabs button {
+    padding: 7px 10px;
+    font-size: 13px;
+  }
+  .nav-sep {
+    display: none;
+  }
+  .page-container {
+    padding: 20px 14px;
+  }
 }
 
 .navbar-tabs button {

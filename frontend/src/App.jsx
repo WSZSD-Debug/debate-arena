@@ -1,5 +1,8 @@
-import { useState, useEffect, useRef } from 'react';
-import { analyzeTopic as analyzeTopicSSE, searchMaterials as searchMaterialsSSE, runNextRound, runAllRounds, createDebate, getStyles, getPositions, getHealth } from './services/api';
+import { useState, useEffect } from 'react';
+import { analyzeTopic as analyzeTopicSSE, searchMaterials as searchMaterialsSSE, createDebate, getStyles, getPositions, getHealth } from './services/api';
+import ArenaRoom from './arena/ArenaRoom';
+import ArenaHall from './arena/ArenaHall';
+import PrepWorkbench from './prep/PrepWorkbench';
 
 const MODEL_PRESETS = {
   deepseek: { label: 'DeepSeek', baseURL: 'https://api.deepseek.com', model: 'deepseek-flash' },
@@ -7,8 +10,45 @@ const MODEL_PRESETS = {
   moonshot: { label: 'Moonshot', baseURL: 'https://api.moonshot.cn/v1', model: 'moonshot-v1-8k' },
 };
 
+// 竞技场房间会话与页面偏好持久化（刷新/分享链接恢复）
+const SESSION_KEY = 'arena_session';
+const LAST_TAB_KEY = 'arena_last_tab';
+const VALID_TABS = ['prep', 'analysis', 'config', 'arena', 'hall'];
+
+function readSavedSession() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(SESSION_KEY) || 'null');
+    return saved && saved.roomId ? saved : null;
+  } catch {
+    return null;
+  }
+}
+
+function newViewerId(prefix = 'v') {
+  return `${prefix}_${Math.random().toString(36).slice(2, 10)}${Date.now().toString(36).slice(-4)}`;
+}
+
+// 首次加载时的路由：分享链接 /?room=CODE → 恢复本机会话或去大厅；否则恢复上次页面
+function resolveInitialRoute() {
+  const saved = readSavedSession();
+  let roomParam = '';
+  try { roomParam = new URLSearchParams(window.location.search).get('room') || ''; } catch { /* ignore */ }
+  let last = 'prep';
+  try { last = localStorage.getItem(LAST_TAB_KEY) || 'prep'; } catch { /* ignore */ }
+  if (roomParam) {
+    if (saved && (saved.code === roomParam || saved.roomId === roomParam)) {
+      return { tab: 'arena', session: saved, hallCode: '' };
+    }
+    return { tab: 'hall', session: null, hallCode: roomParam };
+  }
+  if (last === 'arena' && saved) return { tab: 'arena', session: saved, hallCode: '' };
+  if (VALID_TABS.includes(last) && last !== 'arena') return { tab: last, session: null, hallCode: '' };
+  return { tab: 'prep', session: null, hallCode: '' };
+}
+
 function App() {
-  const [tab, setTab] = useState('analysis');
+  const [initialRoute] = useState(resolveInitialRoute);
+  const [tab, setTab] = useState(initialRoute.tab);
   const [topic, setTopic] = useState('');
   const [apiKey, setApiKey] = useState(() => localStorage.getItem('debate_apikey') || '');
   const [modelPreset, setModelPreset] = useState('deepseek');
@@ -39,14 +79,9 @@ function App() {
     { position: 'negative_4', styleId: 'generic_defensive', timeLimit: 300 },
   ]);
 
-  // 辩论状态
-  const [debateId, setDebateId] = useState(null);
-  const [debateHistory, setDebateHistory] = useState([]);
-  const [streamingContent, setStreamingContent] = useState('');
-  const [debating, setDebating] = useState(false);
-  const [currentRound, setCurrentRound] = useState(0);
-  const [toolSteps, setToolSteps] = useState([]); // 当前发言中的工具调用
-  const streamRef = useRef(null);
+  // 竞技场实时房间会话（主持人带 hostToken；观众无 hostToken）；跨刷新恢复
+  const [activeSession, setActiveSession] = useState(initialRoute.session);
+  const [hallInitialCode, setHallInitialCode] = useState(initialRoute.hallCode);
 
   // 初始化加载辩手风格、辩位和后端能力
   useEffect(() => {
@@ -54,6 +89,11 @@ function App() {
     getPositions().then(r => setPositions(r.positions || [])).catch(() => {});
     getHealth().then(r => setWebSearch(r.webSearch || null)).catch(() => {});
   }, []);
+
+  // 记住上次所在页面（刷新后恢复；无会话时不会停在空的竞技场）
+  useEffect(() => {
+    try { localStorage.setItem(LAST_TAB_KEY, tab); } catch { /* ignore */ }
+  }, [tab]);
 
   // 保存 API Key
   const updateApiKey = (val) => {
@@ -141,17 +181,55 @@ function App() {
     setRounds(updated);
   };
 
-  // 创建并开始辩论
+  // ===== 竞技场房间会话 =====
+  const enterRoom = (session) => {
+    const safe = { ...session };
+    setActiveSession(safe);
+    setHallInitialCode('');
+    try {
+      localStorage.setItem(SESSION_KEY, JSON.stringify(safe));
+      localStorage.setItem(LAST_TAB_KEY, 'arena');
+    } catch { /* ignore */ }
+    setTab('arena');
+  };
+
+  // 离开房间：保留会话（从大厅重进同房间可恢复主持身份），回到观战大厅
+  const exitRoom = () => {
+    setActiveSession(null);
+    try { localStorage.setItem(LAST_TAB_KEY, 'hall'); } catch { /* ignore */ }
+    setTab('hall');
+  };
+
+  // 从观战大厅进入：若本机曾主持该房间，恢复 hostToken（不对外暴露）
+  const handleHallEnter = (session) => {
+    let merged = { ...session };
+    const saved = readSavedSession();
+    if (saved && saved.code === session.code && saved.hostToken) {
+      merged = { ...merged, hostToken: saved.hostToken, name: saved.name || merged.name };
+    }
+    enterRoom(merged);
+  };
+
+  const createRoomForDebate = async ({ id, topic: debateTopic, materials: debateMaterials }) => {
+    const res = await createDebate({
+      id,
+      topic: debateTopic,
+      rounds: rounds.map(r => ({ ...r, timeLimit: Number(r.timeLimit) })),
+      materials: debateMaterials || [],
+      modelConfig: getModelConfig(),
+      allowWebSearch,
+    });
+    if (res.error) throw new Error(res.error);
+    const roomInfo = res.room || { id, code: '', hostToken: '' };
+    return { roomInfo, debate: res.debate };
+  };
+
+  // 创建并开始辩论（赛制配置页）
   const handleStartDebate = async () => {
     if (!topic.trim()) return alert('请先输入辩题');
-    if (!apiKey.trim()) return alert('请先配置 API Key');
+    if (!apiKey.trim()) return alert('请先配置 API Key（离线演示模式随便填一个即可）');
 
     const id = 'debate_' + Date.now();
-    setDebateId(id);
-    setDebateHistory([]);
-    setCurrentRound(0);
-    setStreamingContent('');
-
     try {
       // 研究得到的材料：要点 + 原文摘录 + 网址一起放进资料库，辩手检索时能看到原文
       const materialsForDebate = materials.map(m => {
@@ -164,80 +242,56 @@ function App() {
           origin: m.verified ? 'research' : 'user',
         };
       });
-      const res = await createDebate({
-        id, topic,
-        rounds: rounds.map(r => ({ ...r, timeLimit: Number(r.timeLimit) })),
-        materials: materialsForDebate,
-        modelConfig: getModelConfig(),
-        allowWebSearch,
+      const { roomInfo } = await createRoomForDebate({ id, topic, materials: materialsForDebate });
+      enterRoom({
+        roomId: roomInfo.id || id,
+        code: roomInfo.code || '',
+        hostToken: roomInfo.hostToken || '',
+        viewerId: newViewerId('host'),
+        name: '主持人',
       });
-      if (res.error) throw new Error(res.error);
-
-      setTab('arena');
     } catch (e) {
       alert('创建辩论失败: ' + e.message);
     }
   };
 
-  // 处理一场辩论的 SSE 事件；stopOnRoundEnd 为 true 时单轮结束即解除"进行中"
-  const handleDebateEvent = (type, data, stopOnRoundEnd) => {
-    if (type === 'round_start') {
-      setCurrentRound(data.round);
-      setStreamingContent('');
-      setToolSteps([]);
-    } else if (type === 'step_start') {
-      // 新的一步：丢掉模型在调用工具前说的过渡语
-      setStreamingContent('');
-    } else if (type === 'tool_call') {
-      setToolSteps(prev => [...prev, { name: data.name, args: data.args, summary: null }]);
-    } else if (type === 'tool_result') {
-      setToolSteps(prev => prev.map((s, i) => (i === prev.length - 1 ? { ...s, summary: data.summary } : s)));
-    } else if (type === 'chunk') {
-      setStreamingContent(data.full);
-    } else if (type === 'round_end') {
-      setDebateHistory(prev => [...prev, data]);
-      setStreamingContent('');
-      setToolSteps([]);
-      if (stopOnRoundEnd) setDebating(false);
-    } else if (type === 'done') {
-      setDebating(false);
-    } else if (type === 'error') {
-      handleServiceError('辩论', data);
-      setDebating(false);
+  // 备赛工作台 → 竞技场：把共享资料作为普通 materials 带入（显式单向桥接，备赛模块不参与对战逻辑）
+  const handleLaunchFromPrep = async ({ topic: prepTopic, materials: prepMaterials } = {}) => {
+    const t = String(prepTopic || '').trim();
+    if (!t) throw new Error('当前备赛房间还没有辩题，请先填写辩题。');
+    if (!apiKey.trim()) {
+      throw new Error('请先在顶部填写 API Key 后再开赛（离线演示模式随便填一个即可）。');
+    }
+    const id = 'debate_' + Date.now();
+    try {
+      const { roomInfo } = await createRoomForDebate({
+        id,
+        topic: t,
+        materials: Array.isArray(prepMaterials) ? prepMaterials : [],
+      });
+      setTopic(t);
+      enterRoom({
+        roomId: roomInfo.id || id,
+        code: roomInfo.code || '',
+        hostToken: roomInfo.hostToken || '',
+        viewerId: newViewerId('host'),
+        name: '主持人',
+      });
+    } catch (e) {
+      throw new Error('创建辩论失败：' + e.message, { cause: e });
     }
   };
-
-  // 执行下一轮
-  const handleNextRound = () => {
-    if (!debateId || debating) return;
-    setDebating(true);
-    setStreamingContent('');
-    runNextRound(debateId, (type, data) => handleDebateEvent(type, data, true));
-  };
-
-  // 自动运行剩余全部轮次（已完成的轮次保留）
-  const handleRunAll = () => {
-    if (!debateId || debating) return;
-    setDebating(true);
-    runAllRounds(debateId, (type, data) => handleDebateEvent(type, data, false));
-  };
-
-  // 滚动到最新发言
-  const streamEndRef = useRef(null);
-  useEffect(() => {
-    streamEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [debateHistory, streamingContent]);
-
-  // ====== 判断辩论是否结束 ======
-  const debateFinished = debateHistory.length >= rounds.length;
-  const totalRounds = rounds.length;
 
   return (
     <>
       {/* 导航栏 */}
       <nav className="navbar">
-        <div className="navbar-brand">辩论竞技场</div>
+        <div className="navbar-brand">AI 辩论竞技场</div>
         <div className="navbar-tabs">
+          <button className={tab === 'prep' ? 'active' : ''} onClick={() => setTab('prep')}>
+            备赛工作台<span className="nav-badge">独立模块</span>
+          </button>
+          <span className="nav-sep" aria-hidden="true" />
           <button className={tab === 'analysis' ? 'active' : ''} onClick={() => setTab('analysis')}>
             辩题分析
           </button>
@@ -246,6 +300,9 @@ function App() {
           </button>
           <button className={tab === 'arena' ? 'active' : ''} onClick={() => setTab('arena')}>
             AI 辩论
+          </button>
+          <button className={tab === 'hall' ? 'active' : ''} onClick={() => setTab('hall')}>
+            观战大厅
           </button>
         </div>
       </nav>
@@ -280,9 +337,16 @@ function App() {
               style={{ padding: '6px 12px', background: '#131829', border: '1px solid #2a3050', borderRadius: '8px', color: '#e0e6f0', fontSize: '12px', width: '140px' }} />
           </>
         )}
+        <span style={{ fontSize: '12px', color: '#475569', marginLeft: 'auto' }}>
+          观战无需 Key · 备赛/开赛需模型 Key（离线演示：选「自定义」，Base URL 与 Model ID 留空，Key 随便填）
+        </span>
       </div>
 
       {/* ===== 页面内容 ===== */}
+      {tab === 'prep' && (
+        <PrepWorkbench modelConfig={getModelConfig()} onLaunchDebate={handleLaunchFromPrep} />
+      )}
+
       {tab === 'analysis' && (
         <div className="page-container">
           <h2 className="page-title">辩题分析</h2>
@@ -478,10 +542,10 @@ function App() {
 
             <div style={{ marginTop: '24px', display: 'flex', gap: '12px', alignItems: 'center', flexWrap: 'wrap' }}>
               <button className="btn btn-primary" onClick={handleStartDebate}>
-                创建并开始辩论
+                创建并进入实时房间
               </button>
               <span style={{ fontSize: '13px', color: '#64748b' }}>
-                共 {rounds.length} 轮 · 资料库 {materials.length} 条
+                共 {rounds.length} 轮 · 资料库 {materials.length} 条 · 创建后可分享观战链接
               </span>
               <label style={{ fontSize: '13px', color: webSearch ? '#94a3b8' : '#475569', display: 'flex', gap: '6px', alignItems: 'center' }}>
                 <input type="checkbox" checked={allowWebSearch && !!webSearch} disabled={!webSearch}
@@ -533,91 +597,26 @@ function App() {
         </div>
       )}
 
-      {/* ===== AI 辩论页 ===== */}
+      {/* ===== 竞技场：实时对战 / 观战房间 ===== */}
       {tab === 'arena' && (
-        <div className="page-container">
-          <h2 className="page-title">AI 辩论</h2>
-          <p className="page-subtitle">辩题：{topic || '未设置'}</p>
-
-          {!debateId ? (
+        activeSession ? (
+          <ArenaRoom session={activeSession} onExit={exitRoom} />
+        ) : (
+          <div className="page-container">
             <div className="empty-state">
-              请先在「赛制配置」中创建辩论
-            </div>
-          ) : (
-            <div className="card">
-              <div className="debate-stream" ref={streamRef}>
-                {debateHistory.map((record, idx) => (
-                  <div key={idx} className="speech-bubble">
-                    <div className="speech-header">
-                      <div className={`speech-avatar ${record.position?.startsWith('affirmative') ? 'affirmative' : 'negative'}`}>
-                        {record.position?.startsWith('affirmative') ? '正' : '反'}
-                      </div>
-                      <div>
-                        <div className="speech-speaker">{record.speaker}</div>
-                        <div className="speech-style">{record.style} · 第{record.round}轮</div>
-                      </div>
-                    </div>
-                    <ToolSteps steps={record.toolCalls} collapsed />
-                    <div className="speech-content">{record.content}</div>
-                    <Citations record={record} />
-                  </div>
-                ))}
-
-                {debating && (streamingContent || toolSteps.length > 0) && (
-                  <div className="speech-bubble">
-                    <div className="speech-header">
-                      <div className="speech-avatar affirmative" style={{ opacity: 0.6 }}>...</div>
-                      <div>
-                        <div className="speech-speaker">发言中...</div>
-                        <div className="speech-style">{streamingContent ? 'AI 正在生成' : 'Agent 正在查资料'}</div>
-                      </div>
-                    </div>
-                    <ToolSteps steps={toolSteps} />
-                    {streamingContent && <div className="speech-content streaming cursor-blink">{streamingContent}</div>}
-                  </div>
-                )}
-
-                {debating && !streamingContent && toolSteps.length === 0 && (
-                  <div className="spinner" style={{ padding: '30px' }}>
-                    <div className="spinner-dot" /><div className="spinner-dot" /><div className="spinner-dot" />
-                    <span>准备第 {currentRound + 1} 轮发言...</span>
-                  </div>
-                )}
-
-                {debateFinished && (
-                  <div style={{ textAlign: 'center', padding: '40px', color: '#60a5fa', fontSize: '18px', fontWeight: 600 }}>
-                    辩论结束
-                  </div>
-                )}
-
-                <div ref={streamEndRef} />
-              </div>
-
-              <div className="debate-controls">
-                <div className="progress-bar">
-                  <div className="progress-fill" style={{ width: `${(debateHistory.length / totalRounds) * 100}%` }} />
-                </div>
-                <span className="round-indicator">{debateHistory.length} / {totalRounds} 轮</span>
-                {!debateFinished && (
-                  <button className="btn btn-primary btn-sm" onClick={handleNextRound} disabled={debating}>
-                    {debating ? '进行中...' : '下一轮'}
-                  </button>
-                )}
-                {!debateFinished && (
-                  <button className="btn btn-secondary btn-sm" onClick={handleRunAll} disabled={debating}>
-                    自动运行全部
-                  </button>
-                )}
-                {debateFinished && (
-                  <button className="btn btn-secondary btn-sm"
-                    onClick={() => { setDebateId(null); setDebateHistory([]); setCurrentRound(0); }}>
-                    返回配置
-                  </button>
-                )}
+              <p style={{ marginBottom: '16px' }}>还没有进入任何辩论房间。</p>
+              <div style={{ display: 'flex', gap: '12px', justifyContent: 'center', flexWrap: 'wrap' }}>
+                <button className="btn btn-primary" onClick={() => setTab('hall')}>去观战大厅</button>
+                <button className="btn btn-secondary" onClick={() => setTab('config')}>去赛制配置开赛</button>
               </div>
             </div>
-          )}
-        </div>
+          </div>
+        )
+      )}
+
+      {/* ===== 观战大厅 ===== */}
+      {tab === 'hall' && (
+        <ArenaHall initialCode={hallInitialCode} onEnter={handleHallEnter} />
       )}
     </>
   );
@@ -645,26 +644,6 @@ function ToolSteps({ steps, collapsed }) {
       <summary>Agent 调用了 {steps.length} 次工具</summary>
       {list}
     </details>
-  );
-}
-
-/** 发言引用的来源；编造的编号单独提示 */
-function Citations({ record }) {
-  const sources = record.citations || [];
-  const invalid = record.invalidCitations || [];
-  if (sources.length === 0 && invalid.length === 0) return null;
-  return (
-    <div className="citations">
-      {sources.map(s => (
-        <div key={s.id} className="citation">
-          <span className="cite-id">[{s.id}]</span>
-          {s.url ? <a href={s.url} target="_blank" rel="noreferrer">{s.title}</a> : <span>{s.title}</span>}
-        </div>
-      ))}
-      {invalid.length > 0 && (
-        <div className="citation invalid">⚠ 资料库中不存在的引用：{invalid.join('、')}（模型编造）</div>
-      )}
-    </div>
   );
 }
 
