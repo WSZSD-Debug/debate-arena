@@ -72,7 +72,9 @@
 - 无模型 Key 时：引导（含技术动作卡/模考计划）、共享资料、导出、验证可用；提纲/检索建议需要模型（离线演示走 `npm run dev:mock` 假模型）。
 
 ### 4.3 模型提示词原则（v2 培训口径）
-- 严格 JSON、字段固定、后端再做规范化（ID/默认值/长度上限、旧 ID 复用）；失败保留旧提纲并返回 502；`max_tokens` 4000。
+- 严格 JSON、字段固定、后端再做规范化（ID/默认值/长度上限、旧 ID 复用）；失败保留旧提纲并返回 502。
+- **真实模型输出预算（2026-12 演练校准）**：完整培训口径提纲约 6000–7000 tokens，提纲 `max_tokens=8000`、检索建议 `6000`（原 4000 会中途截断）；`chatStream` 返回 `finish_reason`，`callJsonModel` 对 `finish_reason=length` 自动重试一次，仍截断则明确提示「输出达到长度上限被截断」并保留旧提纲。
+- **验证匹配口径（2026-12 演练校准）**：关键字命中剔除辩题词（`room.topic` 词集）与含虚词的跨词 bigram；区分词 ≥2 个时需命中 ≥2 个，否则退回全量并需 ≥3 个；命中片段定位到命中词附近；论点明细附 `matchedKeywords`。
 - 禁止编造具体数据/出处：提纲只写"需要什么证据"，检索建议给具体 query（含年份/机构/指标/地域）+ 核验方向；共享资料必须带来源链接与核实状态。
 - 提纲必含：判准防御/对方判准、论点逻辑链三要求（充分/必要/清晰）、预判数据对冲、摸打结堵质询（阶段/锚点/拉回话术/对象）、底线口供与让步、辩位分工、模考计划。
 - 检索建议每条需求含三类 query：`support` 正查 2–3、`counter` 反查/数据对冲 1、`verify` 口径核实 1。
@@ -114,7 +116,7 @@ cd frontend && npm.cmd install && npm.cmd run dev
 
 - 页面顶部模型选「自定义」，Base URL / Model ID 留空，API Key 随便填 → 请求走假模型（演示模式）。
 - 真实运行：`backend/.env` 配置模型与搜索 Key（见 `.env.example`），顶部填模型/Key，`npm start`。
-- 测试：`cd backend && npm.cmd test`（53 个）；`node scripts/e2e-smoke.js`（后端全链路，80 项断言）；`node scripts/ui-smoke.js`（headless Edge 集成 UI，36 项断言，产出 `docs/screenshots/`）；构建：`cd frontend && npm.cmd run build`。
+- 测试：`cd backend && npm.cmd test`（53 个）；`node scripts/e2e-smoke.js`（后端全链路，80 项断言）；`node scripts/ui-smoke.js`（headless Edge 集成 UI，36 项断言，产出 `docs/screenshots/`）；`node scripts/real-run.js`（真实模型全流程，需真实 Key，产出 `docs/real-run/`）与 `node scripts/real-run-report.js`；构建：`cd frontend && npm.cmd run build`。
 - 演示路径：备赛工作台（创建房间 → 智能引导看 5 维/技术动作卡/模考计划 → 生成提纲（判准防御/逻辑链/摸打结堵/底线让步/分工/模考）→ 生成检索建议（正查/反查/口径核实）→ 一键检索/添加共享资料 → 用备赛资料开赛）→ 竞技场（主持控制/发言实时广播）→ 另开浏览器标签用房间码/观战链接加入 → 聊天/应援/投票 → 回备赛工作台生成验证报告（8 指标含机制举证覆盖）。
 - 分享链接形如 `http://localhost:5173/?room=<房间码>`；刷新后本机会话会自动恢复（主持保留控制权，观众恢复观看身份）。
 
@@ -123,7 +125,8 @@ cd frontend && npm.cmd install && npm.cmd run dev
 - 房间/事件在内存，进程重启丢失；无录像回放/归档。
 - 无真实账号/权限；邀请码与 hostToken 是演示级安全。
 - 备赛模型质量取决于所配模型；离线 mock 仅用于流程演示。
-- 验证指标是关键词/来源匹配的启发式，非语义判定（`mechanismCoverage` 只判机制关键词是否说出、不判机制是否正确）；需结合人工 rubric（见 training-validation §5）。
+- 验证指标是关键词/来源匹配的启发式，非语义判定（`mechanismCoverage` 只判机制关键词是否说出、不判机制是否正确）；需结合人工 rubric（见 training-validation §5）。真实演练口径与结果见 `docs/real-run/README.md`：`argumentCoverage`/`mechanismCoverage` 可能接近 100%，评分主要靠资料环节与 `opponentHitRate` 区分；已剔除辩题词与虚词 bigram 降低虚高。
+- 真实模型输出长度：培训口径长提纲约 6000–7000 tokens，已把预算调到 8000/6000 并支持截断重试；更小模型/更多共享资料仍可能触顶。
 - 培训材料基于六场语音转写逐字稿（含转写噪点与未录制段），按语义提炼；讲义/修订版到位后需再校准（见 meeting-training-notes）。
 - 实时延迟/观看时长未做系统埋点；聊天无持久化（仅当前房间最近 100 条）。
 - 模考计划为清单/检查点，不含自动计时与录音复盘（可在后续迭代加模考记录）。

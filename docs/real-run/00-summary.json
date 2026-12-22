@@ -1,0 +1,262 @@
+{
+  "runAt": "2026-12-22T05:44:04.190Z",
+  "topic": "年轻人热衷于找搭子是一种社交降级",
+  "side": "affirmative",
+  "format": "华辩",
+  "debateType": "auto",
+  "rounds": 4,
+  "roomId": "prep_039518dd2e",
+  "roomCode": "RJKC7L",
+  "debateId": "real_debate_mxya2fk5",
+  "debateCode": "4HYVLW",
+  "guide": {
+    "baseline": {
+      "readiness": 9,
+      "level": "起步",
+      "dimensions": [
+        {
+          "key": "setup",
+          "label": "辩题设定",
+          "score": 85,
+          "weight": 0.1,
+          "hint": "待补：辩题类型还是「自动」，明确价值辩/政策辩后提纲与资料路线会更有针对性。"
+        },
+        {
+          "key": "framework",
+          "label": "拆题立论",
+          "score": 0,
+          "weight": 0.3,
+          "hint": "待补：缺主判准；还没有有效定义（term+definition）；还没有论点。"
+        },
+        {
+          "key": "research",
+          "label": "资料证据",
+          "score": 0,
+          "weight": 0.2,
+          "hint": "待补：还没有共享资料；尚未拆解证据需求；尚未生成证据检索建议。"
+        },
+        {
+          "key": "clash",
+          "label": "攻防质询",
+          "score": 0,
+          "weight": 0.25,
+          "hint": "待补：尚未预判对方论点；尚未设计质询问题；尚未确定底线口供；尚未准备可让步项与交换条件。"
+        },
+        {
+          "key": "drill",
+          "label": "辩位演练",
+          "score": 0,
+          "weight": 0.15,
+          "hint": "待补：辩位分工缺 一辩/二辩/三辩/四辩；辩位分工缺自由辩；尚未制定模考计划。"
+        }
+      ]
+    },
+    "afterOutline": {
+      "readiness": 79,
+      "level": "扎实",
+      "dimensions": [
+        {
+          "key": "setup",
+          "label": "辩题设定",
+          "score": 85,
+          "weight": 0.1,
+          "hint": "待补：辩题类型还是「自动」，明确价值辩/政策辩后提纲与资料路线会更有针对性。"
+        },
+        {
+          "key": "framework",
+          "label": "拆题立论",
+          "score": 100,
+          "weight": 0.3,
+          "hint": "判准（含防御与对方判准）、定义、论点树、机制与逻辑链均已成形。"
+        },
+        {
+          "key": "research",
+          "label": "资料证据",
+          "score": 0,
+          "weight": 0.2,
+          "hint": "待补：还没有共享资料；8 项证据需求未覆盖；尚未生成证据检索建议。"
+        },
+        {
+          "key": "clash",
+          "label": "攻防质询",
+          "score": 100,
+          "weight": 0.25,
+          "hint": "攻防预判（含回应与数据对冲）、分阶段质询、底线与让步均已准备好。"
+        },
+        {
+          "key": "drill",
+          "label": "辩位演练",
+          "score": 100,
+          "weight": 0.15,
+          "hint": "辩位分工（含自由辩）与 ≥3 轮模考计划均已就绪。"
+        }
+      ]
+    },
+    "final": {
+      "readiness": 86,
+      "level": "可上场",
+      "dimensions": [
+        {
+          "key": "setup",
+          "label": "辩题设定",
+          "score": 85,
+          "weight": 0.1,
+          "hint": "待补：辩题类型还是「自动」，明确价值辩/政策辩后提纲与资料路线会更有针对性。"
+        },
+        {
+          "key": "framework",
+          "label": "拆题立论",
+          "score": 100,
+          "weight": 0.3,
+          "hint": "判准（含防御与对方判准）、定义、论点树、机制与逻辑链均已成形。"
+        },
+        {
+          "key": "research",
+          "label": "资料证据",
+          "score": 37.5,
+          "weight": 0.2,
+          "hint": "待补：2 条资料未核实；6 项证据需求未覆盖；8 条检索建议未执行。"
+        },
+        {
+          "key": "clash",
+          "label": "攻防质询",
+          "score": 100,
+          "weight": 0.25,
+          "hint": "攻防预判（含回应与数据对冲）、分阶段质询、底线与让步均已准备好。"
+        },
+        {
+          "key": "drill",
+          "label": "辩位演练",
+          "score": 100,
+          "weight": 0.15,
+          "hint": "辩位分工（含自由辩）与 ≥3 轮模考计划均已就绪。"
+        }
+      ]
+    }
+  },
+  "outline": {
+    "version": 1,
+    "definitions": 4,
+    "arguments": 4,
+    "logicChainComplete": 4,
+    "evidenceNeeds": 8,
+    "opposing": 4,
+    "opposingWithCounterData": 4,
+    "cross": 6,
+    "crossStages": [
+      "摸",
+      "打",
+      "打",
+      "结",
+      "堵",
+      "堵"
+    ],
+    "redLines": 3,
+    "concessions": 3,
+    "positionPlan": 5,
+    "mootRounds": 3,
+    "criterion": {
+      "main": "比较两种社交形态对年轻人「深度关系能力与情感支持系统」的影响：若搭子热潮在结构上挤占并替代深度关系的建立与维持，使年轻人获得情感支持与相互责任的渠道系统性变窄，则构成社交降级；反之则不是。",
+      "defense": "我方判准紧扣「降级」一词的题面含义：降级是质量与结构的下降，不是数量增减，因此必须比较深度关系占比与情感投入强度，而非社交频次。对方若用「社交数量增加/社交更自由」作判准，是把「变化」偷换成「升级」，且无法解释为何低承诺关系替代深度关系不算质量下降。",
+      "opponentCriterion": "预判对方判准：以「社交效率、选择自由、边界感与低压力」为判准，主张搭子让年轻人以更低成本获得陪伴，是社交升级或至少是中性变化。拆法：第一，效率与自由是「手段价值」，不能自动推出关系质量提升；第二，低压力恰恰意味着低投入，低投入的关系无法提供深度关系才有的情感支持与责任承担；第三，对方判准无法区分「多了一种选择」与「替代了原有选择」，而我方判准能。"
+    }
+  },
+  "suggestions": {
+    "count": 8,
+    "kindCounts": {
+      "support": 16,
+      "counter": 8,
+      "verify": 8
+    },
+    "sample": [
+      {
+        "query": "2023 2024 中国青年报社社会调查中心 年轻人 社交时间 分配 搭子 调查 样本量",
+        "purpose": "获取近三年全国层面年轻人社交时间分配与搭子偏好的调查数据，证明搭子挤占深度社交时间",
+        "kind": "support"
+      },
+      {
+        "query": "2024 共青团中央 中国互联网络信息中心 青年 社交方式 偏好 线上 线下 调查 报告",
+        "purpose": "用官方或权威机构数据佐证年轻人社交方式向轻量化、场景化转移的趋势",
+        "kind": "support"
+      },
+      {
+        "query": "2023 2024 年轻人 搭子 社交 时间 替代 深度关系 质疑 反对 观点",
+        "purpose": "查找对方可能引用的反数据或反对观点，如搭子并未减少深度社交时间、只是补充",
+        "kind": "counter"
+      },
+      {
+        "query": "中国青年报社社会调查中心 搭子 调查 原始报告 发布时间 样本量 抽样方法 统计口径",
+        "purpose": "核对调查的原始发布机构、发布时间、样本量与抽样口径，确认数据是否全国代表性",
+        "kind": "verify"
+      }
+    ]
+  },
+  "research": {
+    "ok": false,
+    "searchConfigured": false,
+    "message": "后端未配置联网搜索（缺少搜索 API Key），无法自动检索；请改用「共享资料」手动添加，或联系管理员配置搜索 Key。"
+  },
+  "materials": {
+    "count": 3,
+    "verified": 1,
+    "contributorCount": 2
+  },
+  "debate": {
+    "speeches": 4,
+    "status": "finished",
+    "toolCallCount": 8,
+    "citationCount": 6,
+    "invalidCitationCount": 0,
+    "speakers": [
+      "正方一辩",
+      "反方一辩",
+      "正方二辩",
+      "反方二辩"
+    ]
+  },
+  "validation": {
+    "id": "vr_6016d22315",
+    "metrics": {
+      "readiness": 86,
+      "evidenceCoverage": 0.25,
+      "searchedSuggestionRate": 0,
+      "prepCitationShare": 1,
+      "citationValidity": 1,
+      "argumentCoverage": 1,
+      "mechanismCoverage": 1,
+      "opponentHitRate": 0.5,
+      "composite": 71
+    },
+    "counts": {
+      "speeches": 4,
+      "arguments": 4,
+      "argumentsMatched": 4,
+      "mechanismMatched": 4,
+      "needs": 8,
+      "needsCovered": 2,
+      "suggestions": 8,
+      "suggestionsSearched": 0,
+      "validCitations": 6,
+      "invalidCitations": 0,
+      "traceableCitations": 6,
+      "opposing": 4,
+      "opponentHits": 2
+    },
+    "weights": {
+      "readiness": 0.2,
+      "evidenceCoverage": 0.15,
+      "searchedSuggestionRate": 0.1,
+      "prepCitationShare": 0.2,
+      "citationValidity": 0.15,
+      "argumentCoverage": 0.05,
+      "mechanismCoverage": 0.05,
+      "opponentHitRate": 0.1
+    },
+    "suggestions": [
+      "证据缺口：论点「低承诺关系撑不起情感支持」的 2 项证据需求未覆盖（「关于关系承诺强度与情感支持功能相关性的心理学研究综述（需核实来源）」、「年轻人遇到重大情绪事件时主要求助对象的调查数据（需核实样本与口径）」；全房间共 6 项未覆盖）。建议在共享资料中补充可追溯的官方统计/权威报告，并关联到对应证据需求。",
+      "攻防预判：预判对方论点命中 2/4，「搭子扩大社交圈、降低社交门槛，是社交升级」、「社交降级是伪命题，年轻人只是换了社交方式」未被对方触及。可把它们作为我方主动进攻点，或降低准备优先级。",
+      "检索执行：还有 8 条证据检索建议处于「待检索」。建议按检索词补齐资料，并在共享资料中关联对应证据需求。"
+    ]
+  },
+  "files": {}
+}

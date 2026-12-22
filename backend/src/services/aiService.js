@@ -47,10 +47,13 @@ async function chatStream({ messages, tools, toolChoice, config = {}, onDelta, m
 
   let content = '';
   let reasoning = '';
+  let finishReason = null;
   const calls = [];
 
   for await (const chunk of stream) {
-    const delta = chunk.choices?.[0]?.delta;
+    const choice = chunk.choices?.[0];
+    const delta = choice?.delta;
+    if (choice && choice.finish_reason) finishReason = choice.finish_reason;
     if (!delta) continue;
 
     if (delta.reasoning_content) reasoning += delta.reasoning_content;
@@ -69,7 +72,7 @@ async function chatStream({ messages, tools, toolChoice, config = {}, onDelta, m
     }
   }
 
-  const result = { content, tool_calls: calls.filter(Boolean) };
+  const result = { content, tool_calls: calls.filter(Boolean), finish_reason: finishReason };
   if (reasoning) result.reasoning_content = reasoning;
   return result;
 }

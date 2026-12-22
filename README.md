@@ -106,7 +106,9 @@ cd frontend && npm run dev         # http://localhost:5173
 2. 点「用备赛资料开赛」进入竞技场房间 → 主持点「开始第一轮 / 自动运行全部」；另开标签页打开分享链接（`/?room=房间码`）或从「观战大厅」加入，体验实时发言、聊天、应援、投票；
 3. 回备赛工作台「培训验证」选择该场辩论生成报告（8 项指标含机制举证覆盖；离线 mock 下备赛资料会作为 `[S1]` 被引用）。
 
-**真实运行**：把 `backend/.env.example` 复制为 `backend/.env`，填入搜索 Key（[博查](https://open.bochaai.com) 或 Tavily），然后 `npm start`。大模型 Key 在页面顶部填写。不填搜索 Key 时辩手只用资料库，材料由模型直接生成并标记为"未验证"。
+**真实运行**：把 `backend/.env.example` 复制为 `backend/.env`，填入搜索 Key（[博查](https://open.bochaai.com) 或 Tavily），然后 `npm start`。大模型 Key 在页面顶部填写（或写进 `backend/.env` 的 `OPENAI_API_KEY`）。不填搜索 Key 时辩手只用资料库，材料由模型直接生成并标记为"未验证"。
+
+**真实模型全流程演练（已执行）**：用真实 DeepSeek 与真实辩题「年轻人热衷于找搭子是一种社交降级」跑通「建房间 → 提纲 → 检索建议 → 共享资料 → 开赛（4 轮真实发言）→ 培训验证 → 导出」，结果与质量抽样见 [`docs/real-run/README.md`](docs/real-run/README.md)（报告、逐轮发言、验证报告、备赛手册均在 `docs/real-run/`）。复跑：`node scripts/real-run.js && node scripts/real-run-report.js`。
 
 **数据**：备赛房间与共享资料默认落盘到 `backend/data/prep-state.json`（已 gitignore；`PREP_DATA_FILE` 可覆盖）；竞技场房间保存在内存，重启即清空。
 
@@ -116,12 +118,13 @@ cd frontend && npm run dev         # http://localhost:5173
 cd backend && npm test        # 53 个测试
 node scripts/e2e-smoke.js     # 需先启动 npm run dev:mock；80 项断言（备赛→开赛→SSE→验证闭环）
 node scripts/ui-smoke.js      # 需先启动 dev:mock + 前端 dev；headless Edge + CDP；36 项断言 + 截图
+node scripts/real-run.js      # 需带真实 Key 启动后端；真实模型全流程演练（产出 docs/real-run/）
 cd frontend && npm run build  # 生产构建
 ```
 
 测试覆盖：
 - 实时房间：创建/鉴权/SSE 快照与重连（含发言中途 live 恢复）、聊天/应援/投票、主持控制与冲突、出错恢复、旧 SSE 兼容、惰性建房、清理；
-- 备赛模块（v2 校准）：房间/邀请码/权限、共享资料去重/核实/点赞/评论/删除、5 维 guide 精确评分、8 步与培训新字段（逻辑链/数据对冲/摸打结堵/底线让步/辩位分工/模考）对 framework/clash/drill 的精确影响、提纲生成与失败保留、检索建议三类 query、一键检索（注入假搜索）、验证 8 指标精确断言（含 mechanismCoverage 与新权重）、导出新小节、旧数据兼容、持久化与损坏容错、mock 分支、解耦红线；
+- 备赛模块（v2 校准）：房间/邀请码/权限、共享资料去重/核实/点赞/评论/删除、5 维 guide 精确评分、8 步与培训新字段（逻辑链/数据对冲/摸打结堵/底线让步/辩位分工/模考）对 framework/clash/drill 的精确影响、提纲生成与失败保留、**模型输出被截断（finish_reason=length）的自动重试与明确报错**、检索建议三类 query、一键检索（注入假搜索）、验证 8 指标精确断言（含 mechanismCoverage 与新权重）、**匹配时剔除辩题词与虚词 bigram**、导出新小节、旧数据兼容、持久化与损坏容错、mock 分支、解耦红线；
 - 原有：流式 tool_calls 拼接、工具结果回传、步数限制、容错、搜索次数上限、BM25、引用校验、研究 Agent 丢弃无来源材料、旧接口端到端。
 
 ## 已知局限
@@ -129,7 +132,8 @@ cd frontend && npm run build  # 生产构建
 - 竞技场房间与事件只在内存：重启后端会丢失；无录像回放/归档；重连靠 snapshot，不做历史事件回放。
 - 房间无账号体系：`hostToken` 与邀请码是演示级安全边界，不适合多租户公网部署。
 - 备赛模块为单机 JSON 持久化；成员身份是本地生成的轻量 ID，无真实登录。
-- 验证指标（备赛资料引用占比、论点覆盖、机制举证覆盖、攻防预判命中）为关键词/来源匹配的启发式，需结合人工/评委 rubric；`mechanismCoverage` 只判机制关键词是否说出、不判机制正确；详见 [`docs/training-validation.md`](docs/training-validation.md)。
+- 完整培训口径提纲的真实模型输出约 6000–7000 tokens，后端已把预算调到 8000（检索建议 6000）并在截断时自动重试一次；更小的模型或更长的共享资料仍可能触顶，届时会给出明确「被截断」提示并保留旧提纲。
+- 验证指标（备赛资料引用占比、论点覆盖、机制举证覆盖、攻防预判命中）为关键词/来源匹配的启发式，需结合人工/评委 rubric；`mechanismCoverage` 只判机制关键词是否说出、不判机制正确；匹配已剔除辩题词与虚词 bigram，但同义改写仍可能漏判、个别关键词偶合仍可能误判。真实演练中 `argumentCoverage` 与 `mechanismCoverage` 仍可能偏高（正反方确实都在打这些点）。详见 [`docs/training-validation.md`](docs/training-validation.md)。
 - 培训材料基于六场语音转写逐字稿（含转写噪点与未录制段），按语义提炼；讲义/修订版到位后可再校准（见 [`docs/meeting-training-notes.md`](docs/meeting-training-notes.md)、[`docs/training-transcript-digest.md`](docs/training-transcript-digest.md)）。
 - 联网搜索只用引擎摘要，不抓网页全文；BM25 是词面匹配；引用校验只确认编号存在，不确认语义一致。
 - 实时延迟与观看时长未做系统埋点；聊天不持久化（仅当前房间最近 100 条）。

@@ -122,9 +122,21 @@ const EN_STOP = new Set([
 ]);
 
 /**
+ * 虚词字符集（2026-12 真实辩题校准）：中文 2 字滑窗会把「的降」「系的」「子以」等跨词片段当关键词，
+ * 这类 bigram 只要发言里出现「的/系/子」等虚词就可能误命中。含这些虚词字符的 bigram 一律丢弃；
+ * 仅保留「两个字符都不是虚词」的 bigram（如「搭子」「可替」「替代」「信任」「边界」）。
+ */
+const FUNCTION_CHARS = new Set('的了着过吗呢吧啊之其与及和或而但却就也还又再才只把被让给对向往从自由于在为以因所这那哪我你他她它个些便则即若如且并请们的是和与及或的了地得'.split(''));
+
+function isContentBigram(b) {
+  if (b.length !== 2) return false;
+  return !FUNCTION_CHARS.has(b[0]) && !FUNCTION_CHARS.has(b[1]);
+}
+
+/**
  * 提取关键词集合：
  * - 英文/数字词：长度 ≥2 的连续 [a-z0-9_+-]，去掉常见英文停用词；
- * - 中文：对每个连续汉字串做 2 字滑窗，去掉停用 bigram（不做单字过滤，避免误删「就业」「人才」等词）。
+ * - 中文：对每个连续汉字串做 2 字滑窗，去掉停用 bigram 与含虚词的跨词 bigram。
  */
 function extractKeywords(text) {
   const out = new Set();
@@ -137,7 +149,9 @@ function extractKeywords(text) {
     const run = m[0];
     for (let i = 0; i + 2 <= run.length; i++) {
       const bigram = run.slice(i, i + 2);
-      if (!STOP_BIGRAMS.has(bigram)) out.add(bigram);
+      if (STOP_BIGRAMS.has(bigram)) continue;
+      if (!isContentBigram(bigram)) continue;
+      out.add(bigram);
     }
   }
   return out;
@@ -164,15 +178,49 @@ function titleFragments(title) {
 /**
  * 一段发言是否命中给定关键词集合。
  * 命中条件：含 title 的连续 4 字片段，或命中 ≥2 个不同关键词。
+ * 真实辩题校准（2026-12 真实演练）：必须排除「辩题词」本身（如辩题里的「搭子/社交/降级」）——
+ * 否则只要发言提到辩题，就会被判命中全部论点/机制/预判，指标虚高到 100%，失去鉴别力。
+ * 规则：先剔除辩题词；剩余区分词 ≥2 个时按「命中 ≥2 个区分词」判定；剩余不足 2 个时退回全量关键词并需命中 ≥3 个。
+ * @param {{lower:string, keywords:Set<string>}} speech
+ * @param {Set<string>|string[]} keywords 目标关键词（论点 title/claim、机制、预判 title/evidence）
+ * @param {string[]} [fragments] title 连续 4 字片段（可选）
+ * @param {Set<string>} [topicKeywords] 辩题词（来自 room.topic），会被剔除
  */
-function matchSpeech(speech, keywords, fragments) {
-  const frag = fragments.find(f => speech.lower.includes(f));
+function matchSpeech(speech, keywords, fragments = [], topicKeywords = null) {
+  const frag = (fragments || []).find(f => speech.lower.includes(f));
   if (frag) return { hit: true, matched: [frag], by: 'title-fragment' };
+  const all = keywords instanceof Set ? keywords : new Set(keywords || []);
+  const excluded = topicKeywords instanceof Set ? topicKeywords : new Set(topicKeywords || []);
+  const discriminative = [];
+  for (const k of all) if (!excluded.has(k)) discriminative.push(k);
+  const pool = discriminative.length >= 2 ? discriminative : [...all];
+  const threshold = discriminative.length >= 2 ? 2 : 3;
   const matched = [];
-  for (const k of keywords) {
+  for (const k of pool) {
     if (speech.keywords.has(k)) matched.push(k);
   }
-  return { hit: matched.length >= 2, matched, by: matched.length >= 2 ? 'keyword' : null };
+  return { hit: matched.length >= threshold, matched, by: matched.length >= threshold ? 'keyword' : null };
+}
+
+/** 取发言中命中词附近的片段（默认 60 字），比固定取开头更能说明「命中在哪」 */
+function snippetAround(speech, matched = [], size = 60) {
+  const content = asString(speech && speech.content);
+  if (!content) return '';
+  const terms = (matched || []).filter(t => t && t.length >= 2);
+  const lower = content.toLowerCase();
+  for (const t of terms) {
+    const idx = lower.indexOf(String(t).toLowerCase());
+    if (idx >= 0) {
+      const start = Math.max(0, idx - Math.min(16, Math.floor(size / 3)));
+      return content.slice(start, start + size);
+    }
+  }
+  return content.slice(0, size);
+}
+
+/** 辩题词：从 room.topic 提取的关键词集合（含 2 字窗口），用于从匹配关键词中剔除 */
+function topicKeywordSet(topic) {
+  return extractKeywords(topic);
 }
 
 // ---------- 引用与侧别 ----------
@@ -224,6 +272,10 @@ function buildValidationReport(rawRoom, debate) {
   const args = Array.isArray(dossier.arguments) ? dossier.arguments : [];
   const suggestions = Array.isArray(dossier.evidenceSuggestions) ? dossier.evidenceSuggestions : [];
   const opposing = Array.isArray(dossier.opposingArguments) ? dossier.opposingArguments : [];
+
+  // 辩题词（如辩题里的「搭子/社交/降级」）：命中判定时剔除，避免「只要提到辩题就算命中」的指标虚高。
+  // 辩论主题默认取房间辩题；debate.topic 若与房间一致使用房间的（两者通常相同）。
+  const topicKeywords = topicKeywordSet(room.topic || d.topic || '');
 
   // debate.library：用于给缺 title/url 的引用补 source 信息；缺失时跳过，不影响其它计算
   const libraryById = new Map();
@@ -327,25 +379,26 @@ function buildValidationReport(rawRoom, debate) {
     for (const s of ourSpeeches) {
       const citeHit = linked.length > 0 && linked.some(m => s.matchedMaterialIds.has(m.id));
       if (citeHit) evidenceCited = true;
-      const kw = matchSpeech(s, keywords, fragments);
+      const kw = matchSpeech(s, keywords, fragments, topicKeywords);
       if (kw.hit) keywordMatched = true;
       if (!firstHit && (citeHit || kw.hit)) {
         firstHit = {
           round: s.round,
           by: citeHit ? 'citation' : kw.by || 'keyword',
-          snippet: s.content.slice(0, 60),
+          snippet: kw.hit ? snippetAround(s, kw.matched, 60) : s.content.slice(0, 60),
+          matched: kw.hit ? kw.matched.slice(0, 8) : [],
         };
       }
     }
     const matchedInDebate = evidenceCited || keywordMatched;
     if (matchedInDebate) argumentsMatched++;
 
-    // 机制举证覆盖：论点 mechanism 关键词在我方发言中命中 ≥2 个不同关键词（fragments 传空数组）
+    // 机制举证覆盖：论点 mechanism 关键词在我方发言中命中 ≥2 个区分词（fragments 传空数组，排除辩题词）
     let mechanismMatchedHere = false;
     const mechanismKeywords = extractKeywords(arg.mechanism);
     if (mechanismKeywords.size > 0) {
       for (const s of ourSpeeches) {
-        const res = matchSpeech(s, mechanismKeywords, []);
+        const res = matchSpeech(s, mechanismKeywords, [], topicKeywords);
         if (res.hit) {
           mechanismMatchedHere = true;
           break;
@@ -364,6 +417,7 @@ function buildValidationReport(rawRoom, debate) {
       matchedRound: firstHit ? firstHit.round : null,
       matchedBy: firstHit ? firstHit.by : null,
       hitSnippet: firstHit ? firstHit.snippet : '',
+      matchedKeywords: firstHit && firstHit.matched ? firstHit.matched : [],
     });
   }
 
@@ -399,7 +453,7 @@ function buildValidationReport(rawRoom, debate) {
     const fragments = titleFragments(opp.title);
     let hitInfo = null;
     for (const s of opponentSpeeches) {
-      const res = matchSpeech(s, keywords, fragments);
+      const res = matchSpeech(s, keywords, fragments, topicKeywords);
       if (res.hit) {
         hitInfo = { speech: s, matched: res.matched };
         break;
@@ -413,7 +467,7 @@ function buildValidationReport(rawRoom, debate) {
         hit: true,
         hitRound: hitInfo.speech.round,
         hitBy: hitInfo.speech.speaker,
-        hitSnippet: hitInfo.speech.content.slice(0, 60),
+        hitSnippet: snippetAround(hitInfo.speech, hitInfo.matched, 60),
         matchedKeywords: hitInfo.matched.slice(0, 8),
       });
     } else {
@@ -500,8 +554,9 @@ function buildValidationReport(rawRoom, debate) {
     '引用有效率 = 有效引用数 /（有效引用数 + 无效引用数）；无引用记 0。有效引用取 history[].citations，无效引用取 history[].invalidCitations（每个元素计 1 处）。',
     '备赛资料引用占比 = 可追溯引用数 / 有效引用数；无有效引用记 0。可追溯 = 引用 URL 与共享资料 URL 规范化后相等，或标题归一化后相等/互相包含（短标题需 ≥4 个归一化字符才按包含匹配）。',
     '论点覆盖 = 被覆盖论点数 / 论点数：论点关联材料（material.argumentId）被引用，或我方发言命中论点 title/claim 的关键词（中文 2 字切分去停用 bigram、英文按词；命中 ≥2 个不同关键词，或命中 title 连续 4 个汉字片段）。',
-    '机制举证覆盖 = 机制举证命中论点数 / 论点数：对每个论点取 mechanism 文本关键词（中文 2 字切分去停用 bigram、英文按词），在我方发言中命中 ≥2 个不同关键词即算命中（不用 title 片段兜底）；mechanism 为空记未命中；无论点记 0。只判断机制关键词是否说出，不判断机制逻辑是否正确。',
-    '攻防预判命中率 = 命中预判论点的数量 / 预判对方论点总数：对方发言命中预判论点 title/evidence 的关键词（规则同上，不含我方 response 以免自我命中）；取首个命中发言的轮次/发言人与前 60 字片段；无预判记 0。',
+    '机制举证覆盖 = 机制举证命中论点数 / 论点数：对每个论点取 mechanism 文本关键词（中文 2 字切分去停用 bigram、英文按词），在我方发言中命中 ≥2 个不同关键词即算命中（不用 title 片段兜底；并剔除辩题词，避免「只提辩题就算命中」）；mechanism 为空记未命中；无论点记 0。只判断机制关键词是否说出，不判断机制逻辑是否正确。',
+    '攻防预判命中率 = 命中预判论点的数量 / 预判对方论点总数：对方发言命中预判论点 title/evidence 的关键词（规则同上，不含我方 response 以免自我命中；并剔除辩题词）；取首个命中发言的轮次/发言人与命中词附近 60 字片段；无预判记 0。',
+    '匹配口径（真实辩题校准）：从目标文本提取的关键词中剔除辩题词（room.topic 的 2 字窗口）；剩余区分词 ≥2 个时，命中 ≥2 个区分词才算「命中」；区分词不足 2 个时退回全量关键词并需命中 ≥3 个。这样避免辩题里的通用词（如「搭子」「社交」「降级」）占用命中名额、把指标抬高到 100%。',
     '综合得分 composite = 100 × Σ(指标 × 权重)，readiness 按 /100 折算、其余指标为 0–1 比例；权重合计 1：readiness 0.20、证据覆盖率 0.15、检索执行率 0.10、备赛资料引用占比 0.20、引用有效率 0.15、论点覆盖 0.05、机制举证覆盖 0.05、攻防预判命中率 0.10。composite 用未舍入比例计算后保留 1 位小数，展示比例保留 3 位小数。',
     '评委述票口径提示：评委更看重机制层举证（「不认没有经过机理层面举证的论断」），其次是判准合题性、数据实证与对冲、交锋回应与战场、技术动作与价值态度一致性；自动指标只是备赛→实战的体检，需结合人工 rubric 复盘。',
   ];
@@ -630,6 +685,8 @@ module.exports = {
   extractKeywords,
   titleFragments,
   matchSpeech,
+  snippetAround,
+  topicKeywordSet,
   citationMatchesMaterial,
   sideOfSpeech,
   WEIGHTS,

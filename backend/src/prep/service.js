@@ -1,4 +1,4 @@
-/**
+﻿/**
  * 备赛模块业务服务（房间/共享资料/提纲/检索建议/检索/验证/导出）。
  *
  * 解耦红线：本文件只依赖通用基础设施（search/webSearch、services/aiService、utils/json）
@@ -917,7 +917,7 @@ function createPrepService(options = {}) {
       system: messages.system,
       user: messages.user,
       modelConfig: body.modelConfig,
-      maxTokens: 4000,
+      maxTokens: 8000,
       temperature: 0.45,
       label: '生成论点提纲',
     });
@@ -960,7 +960,7 @@ function createPrepService(options = {}) {
       system: messages.system,
       user: messages.user,
       modelConfig: body.modelConfig,
-      maxTokens: 4000,
+      maxTokens: 6000,
       temperature: 0.35,
       label: '生成证据检索建议',
     });

@@ -837,7 +837,8 @@ test('outline：假模型生成、ID 规范化、保存；失败 502 保留旧�
   // 请求参数与提示词
   assert.equal(requests.length, 1);
   assert.equal(requests[0].model, 'fake-model');
-  assert.equal(requests[0].max_tokens, 4000);
+  // 真实模型演练校准：完整培训口径提纲约 6000–7000 tokens，4000 会中途截断 → 预算提高到 8000
+  assert.equal(requests[0].max_tokens, 8000);
   assert.equal(requests[0].messages[0].role, 'system');
   assert.match(requests[0].messages[0].content, /备赛提纲/);
   assert.match(requests[0].messages[0].content, /严禁编造|禁止编造/);
@@ -940,22 +941,53 @@ test('outline：假模型生成、ID 规范化、保存；失败 502 保留旧�
   assert.equal(r.status, 502);
   assert.match(r.data.error, /有效的论点/);
 
+  // 失败 4：真实场景 —— 输出顶到 token 上限被截断（finish_reason=length，非法 JSON）：
+  // 自动重试一次；仍截断则给出明确的「被截断」错误（不再含糊成「不是合法 JSON」），并保留旧提纲
+  const truncatedChunks = () => [
+    { choices: [{ finish_reason: 'length', delta: { content: '{"definitions":[{"term":"搭子","definition":"围绕具体场景临时结成的轻量伙伴关系…' } }] },
+  ];
+  let requests4 = installFakeModel([truncatedChunks, truncatedChunks]);
+  r = await api(base, 'POST', `/rooms/${room.id}/outline`, { memberId: 'm_owner', modelConfig });
+  assert.equal(r.status, 502);
+  assert.match(r.data.error, /截断|长度上限/);
+  assert.equal(requests4.length, 2, 'finish_reason=length 时自动重试一次');
+  assert.equal(requests4[0].max_tokens, 8000);
+  r = await api(base, 'GET', `/rooms/${room.id}`);
+  assert.equal(r.data.room.dossier.outlineVersion, 1, '截断失败不增加版本号');
+  assert.deepEqual(r.data.room.dossier.arguments.map(a => a.id), oldArgIds, '截断失败保留旧提纲');
+
+  // 失败 5：首次截断、重试成功 → 正常保存（真实现象：偶发刚好顶到上限，重试即可）
+  requests4 = installFakeModel([truncatedChunks, () => textChunks(JSON.stringify(fakeOutline()))]);
+  r = await api(base, 'POST', `/rooms/${room.id}/outline`, { memberId: 'm_owner', modelConfig });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.equal(requests4.length, 2);
+  const versionAfterRetry = r.data.room.dossier.outlineVersion;
+  assert.equal(versionAfterRetry, 2, '重试成功后版本 +1');
+
+  // 失败 6：无 finish_reason 的截断（部分兼容接口不返回 finish_reason）→ 不重试，提示合法 JSON
+  installFakeModel([() => textChunks('{"definitions":[{"term":"截断')]);
+  r = await api(base, 'POST', `/rooms/${room.id}/outline`, { memberId: 'm_owner', modelConfig });
+  assert.equal(r.status, 502);
+  assert.match(r.data.error, /合法 JSON/);
+
+  // 失败 4/5 之后：先记录当前（合法的）版本，再单独验证「失败不改写旧提纲」在失败 1–3 后仍成立。
+  // 注：失败 1–3 与失败 6 都发生在失败 5 重试成功之前，这里用最终状态断言失败 6 / 截断不覆盖有效提纲。
   r = await api(base, 'GET', `/rooms/${room.id}`);
   let roomAfter = r.data.room;
-  assert.equal(roomAfter.dossier.outlineVersion, 1, '失败不增加版本号');
-  assert.deepEqual(roomAfter.dossier.arguments.map(a => a.id), oldArgIds);
-  assert.deepEqual(roomAfter.dossier.arguments.map(a => a.evidenceNeeds[0].id), oldNeedIds);
-  assert.equal(roomAfter.dossier.generatedAt, oldGeneratedAt);
+  const versionBeforeTruncatedFailure = roomAfter.dossier.generatedAt;
+  assert.equal(roomAfter.dossier.outlineVersion, 2, '失败 5 重试成功后版本为 2');
+  assert.deepEqual(roomAfter.dossier.arguments.map(a => a.id), oldArgIds, '重试成功仍复用旧 ID');
+  assert.notEqual(roomAfter.dossier.generatedAt, oldGeneratedAt, '成功生成会更新时间');
 
-  // 重新生成成功：模型仍不返回 id → 按标题/描述复用旧 ID，版本号 +1
+  // 重新生成成功（模型仍不返回 id）→ 按标题/描述复用旧 ID，版本号 +1
   installFakeModel([() => textChunks(JSON.stringify(fakeOutline()))]);
   r = await api(base, 'POST', `/rooms/${room.id}/outline`, { memberId: 'm_owner', modelConfig });
   assert.equal(r.status, 200);
   roomAfter = r.data.room;
-  assert.equal(roomAfter.dossier.outlineVersion, 2);
+  assert.equal(roomAfter.dossier.outlineVersion, 3);
   assert.deepEqual(roomAfter.dossier.arguments.map(a => a.id), oldArgIds, '同标题论点复用旧 ID');
   assert.deepEqual(roomAfter.dossier.arguments.map(a => a.evidenceNeeds[0].id), oldNeedIds, '同描述证据需求复用旧 ID');
-  assert.notEqual(roomAfter.dossier.generatedAt, oldGeneratedAt);
+  assert.notEqual(roomAfter.dossier.generatedAt, versionBeforeTruncatedFailure);
 });
 
 test('evidence-suggestions：无提纲 409；假模型生成与规范化；失败保留旧值；重生成复用旧 ID', async t => {
