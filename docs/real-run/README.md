@@ -220,3 +220,20 @@
 ---
 
 *本报告由 `scripts/real-run-report.js` 依据 `docs/real-run/*.json` 自动生成，数据未手工改动。*
+## 8. 真实演练房间的 UI 截图
+
+以下截图来自 headless Edge 打开本次真实演练房间（`prep_039518dd2e`，正方备赛）的真实渲染，可确认真实数据在备赛工作台里可正常查看：
+
+| 智能引导（真实 86 分 / 5 维 / 8 步） | 论点提纲（判准防御·逻辑链·摸打结堵·底线让步·分工·模考） |
+|---|---|
+| ![真实演练-智能引导](ui-guide.png) | ![真实演练-论点提纲](ui-outline.png) |
+
+| 质询（摸打结堵 + 锚点 + 拉回 + 对象） | 培训验证（真实 71 分 / 8 指标） |
+|---|---|
+| ![真实演练-质询](ui-outline-cross.png) | ![真实演练-培训验证](ui-validation.png) |
+
+| 证据检索（正查 / 反查 / 口径核实） |
+|---|
+| ![真实演练-证据检索](ui-evidence.png) |
+
+> 复现：`node scripts/real-run-ui-shot.js`（需前端 dev + 后端运行；默认读取 `docs/real-run/00-summary.json` 的 roomId）。
