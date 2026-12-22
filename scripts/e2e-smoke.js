@@ -133,8 +133,14 @@ async function main() {
   ok(room.members.length === 2, '队友通过邀请码加入同一备赛房间');
 
   const guide0 = (await api(`/api/prep/rooms/${room.id}/guide`)).guide;
-  ok(typeof guide0.readiness === 'number' && Array.isArray(guide0.steps) && guide0.steps.length >= 5, 'guide 返回 readiness/steps');
+  ok(typeof guide0.readiness === 'number' && Array.isArray(guide0.steps) && guide0.steps.length === 8, 'guide 返回 readiness 与 8 步流程（含 clash/drill）');
+  ok(Array.isArray(guide0.dimensions) && guide0.dimensions.length === 5
+    && guide0.dimensions.map(x => x.key).join(',') === 'setup,framework,research,clash,drill', 'guide 返回校准后的 5 维（setup/framework/research/clash/drill）');
+  ok(Array.isArray(guide0.trainingCards) && guide0.trainingCards.length === 5
+    && ['一辩', '二辩', '三辩', '四辩', '自由辩'].every(r => guide0.trainingCards.some(c => c.role === r)), 'guide 返回培训技术动作卡（5 个辩位角色）');
+  ok(Array.isArray(guide0.drillPlan?.rounds) && guide0.drillPlan.rounds.length >= 3 && Array.isArray(guide0.drillPlan.rules), 'guide 返回模考计划（≥3 轮 + 规则）');
   ok(Array.isArray(guide0.researchPlan) && guide0.researchPlan.length >= 4, 'guide 返回资料收集路线图（researchPlan）');
+  ok(JSON.stringify(guide0.researchPlan).includes('摸') && JSON.stringify(guide0.researchPlan).includes('逻辑链'), '资料路线图按培训顺序（逻辑链/摸打结堵等）');
   ok(Array.isArray(guide0.questions) && guide0.questions.length > 0, 'guide 针对缺失项给出引导问题');
 
   console.log('  … 调用模型生成论点提纲（mock）');
@@ -143,9 +149,21 @@ async function main() {
   const d = room.dossier;
   ok(d && Array.isArray(d.arguments) && d.arguments.length >= 1, `自动生成论点提纲（${d.arguments.length} 个论点）`);
   ok(d.arguments.every(a => a.id && a.title && a.mechanism), '论点包含 id/title/mechanism');
-  ok(d.criterion && d.criterion.main, '提纲包含判准 criterion.main');
-  ok(d.opposingArguments && d.opposingArguments.length >= 1, '提纲包含预判对方论点');
+  ok(d.arguments.every(a => a.logicChain && a.logicChain.sufficiency && a.logicChain.necessity && a.logicChain.clarity), '每个论点含逻辑链三要求（充分性/必要性/清晰性）');
+  ok(d.criterion && d.criterion.main && d.criterion.defense && d.criterion.opponentCriterion, '提纲含判准 main + 判准防御 + 对方判准');
+  ok(d.opposingArguments && d.opposingArguments.length >= 1 && d.opposingArguments.every(o => o.counterData), '提纲含预判对方论点与数据对冲（counterData）');
+  const stages = new Set((d.crossExamination || []).map(c => c.stage));
+  ok(['摸', '打', '结', '堵'].every(s => stages.has(s)), `质询按摸/打/结/堵分阶段（${[...stages].join('/')}）`);
+  ok(d.crossExamination.every(c => c.anchor && c.pullBack), '质询含锚点 anchor 与拉回话术 pullBack');
+  ok(Array.isArray(d.redLines) && d.redLines.length >= 1 && d.redLines.every(r => r.statement && r.pushBack), '提纲含底线口供 redLines');
+  ok(Array.isArray(d.concessions) && d.concessions.length >= 1 && d.concessions.every(c => c.item && c.exchangeFor), '提纲含可让步项 concessions');
+  ok(Array.isArray(d.positionPlan) && ['一辩', '二辩', '三辩', '四辩'].every(p => d.positionPlan.some(x => x.position === p && x.actions?.length)), '提纲含辩位分工（一/二/三/四辩 actions）');
+  ok(Array.isArray(d.mootPlan?.rounds) && d.mootPlan.rounds.length >= 3 && Array.isArray(d.mootPlan.rules), '提纲含模考计划（≥3 轮 + 规则）');
   ok(room.dossier.outlineVersion >= 1, '提纲版本号递增');
+
+  const guideAfterOutline = (await api(`/api/prep/rooms/${room.id}/guide`)).guide;
+  ok(guideAfterOutline.readiness > guide0.readiness, `提纲生成后 readiness 提升（${guide0.readiness} → ${guideAfterOutline.readiness}）`);
+  ok(guideAfterOutline.dimensions.find(x => x.key === 'drill').score >= 80, '辩位分工 + 模考计划使 drill 维度达标');
 
   console.log('  … 调用模型生成证据检索建议（mock）');
   const suggested = await api(`/api/prep/rooms/${room.id}/evidence-suggestions`, { method: 'POST', body: { modelConfig, memberId } });
@@ -154,6 +172,8 @@ async function main() {
   ok(suggestions.length >= 1, `生成证据检索建议（${suggestions.length} 条）`);
   const firstSug = suggestions[0];
   ok(Array.isArray(firstSug.queries) && firstSug.queries.length >= 1 && firstSug.queries[0].query, '建议含具体检索词 queries');
+  const kinds = new Set(suggestions.flatMap(s => (s.queries || []).map(q => q.kind)));
+  ok(['support', 'counter', 'verify'].every(k => kinds.has(k)), `检索词按正查/反查/口径核实分类（${[...kinds].join('/')}）`);
   ok(Array.isArray(firstSug.sourcePriority) && firstSug.sourcePriority.length >= 1, '建议含来源优先级');
 
   console.log('  … 一键检索（mock 搜索）');
@@ -253,14 +273,21 @@ async function main() {
   });
   const report = validated.report;
   ok(report && typeof report.metrics.composite === 'number', `生成培训验证报告（composite=${report.metrics.composite}）`);
+  ok(typeof report.metrics.mechanismCoverage === 'number', `报告含新增指标 mechanismCoverage（${report.metrics.mechanismCoverage}）`);
+  ok(report.weights.readiness === 0.2 && report.weights.argumentCoverage === 0.05 && report.weights.mechanismCoverage === 0.05 && report.weights.opponentHitRate === 0.1, '验证权重按培训口径调整（readiness .20/机制 .05/论点 .05/攻防 .10）');
   ok(report.metrics.citationValidity === 0.5, `引用有效率口径正确（1 有效 + 1 编造 → 0.5；实际 ${report.metrics.citationValidity}）`);
   ok(report.metrics.prepCitationShare > 0, `备赛资料引用占比 > 0（${report.metrics.prepCitationShare}）`);
   ok(Array.isArray(report.breakdown?.arguments) && report.breakdown.arguments.length >= 1, '报告含论点覆盖明细');
+  ok(report.breakdown.arguments.every(a => typeof a.mechanismMatched === 'boolean'), '论点明细含 mechanismMatched');
+  ok(typeof report.counts.mechanismMatched === 'number', '报告 counts 含 mechanismMatched');
+  ok(Array.isArray(report.breakdown?.dimensions) && report.breakdown.dimensions.some(d => d.key === 'mechanismCoverage'), '报告维度包含机制举证覆盖');
   ok(Array.isArray(report.notes) && report.notes.length >= 1, '报告含口径说明 notes');
   console.log('  · metrics=', JSON.stringify(report.metrics));
 
   const exported = await api(`/api/prep/rooms/${room.id}/export`);
   ok(exported.markdown && exported.markdown.includes(topic) && exported.markdown.includes('论点'), '导出 Markdown 含辩题与提纲');
+  ok(exported.markdown.includes('逻辑链') && exported.markdown.includes('摸') && exported.markdown.includes('数据对冲'), '导出 Markdown 含逻辑链/摸打结堵/数据对冲');
+  ok(exported.markdown.includes('底线') && exported.markdown.includes('辩位分工') && exported.markdown.includes('模考计划'), '导出 Markdown 含底线让步/辩位分工/模考计划');
   ok(typeof exported.filename === 'string' && exported.filename.endsWith('.md'), '导出文件名 .md');
 
   // ================= B. 竞技场实时 =================

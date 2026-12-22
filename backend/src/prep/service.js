@@ -22,6 +22,8 @@ const {
   ARG_PRIORITIES,
   OPP_PRIORITIES,
   ADVANTAGES,
+  CROSS_STAGES,
+  POSITIONS,
   LIMITS,
   asString,
   cleanText,
@@ -32,11 +34,21 @@ const {
   canonicalUrl,
   parseHttpUrl,
   normalizeTags,
+  normalizeCrossStage,
+  normalizePosition,
   nowIso,
   clone,
 } = require('./constants');
 const { PrepError } = require('./errors');
-const { emptyDossier, emptyRoom, serializeRoom, serializeRoomSummary } = require('./serialize');
+const {
+  emptyDossier,
+  emptyRoom,
+  emptyLogicChain,
+  emptyMootPlan,
+  withCompatDossier,
+  serializeRoom,
+  serializeRoomSummary,
+} = require('./serialize');
 const { buildGuide } = require('./guide');
 const {
   buildOutlineMessages,
@@ -54,7 +66,7 @@ function has(obj, key) {
   return Object.prototype.hasOwnProperty.call(obj, key);
 }
 
-/** 把持久化文件里的房间补齐默认结构（容错旧版本/缺字段） */
+/** 把持久化文件里的房间补齐默认结构（容错旧版本/缺字段；新字段见 docs/calibration-spec.md §2） */
 function hydrateRoom(raw) {
   const base = emptyRoom();
   const room = { ...base, ...(isPlainObject(raw) ? raw : {}) };
@@ -62,11 +74,25 @@ function hydrateRoom(raw) {
   room.materials = Array.isArray(room.materials) ? room.materials : [];
   room.validationReports = Array.isArray(room.validationReports) ? room.validationReports : [];
   const d = isPlainObject(raw && raw.dossier) ? raw.dossier : {};
-  room.dossier = { ...emptyDossier(), ...d };
-  for (const key of ['definitions', 'battlefields', 'arguments', 'opposingArguments', 'crossExamination', 'evidenceSuggestions']) {
+  room.dossier = withCompatDossier({ ...emptyDossier(), ...d });
+  for (const key of [
+    'definitions', 'battlefields', 'arguments', 'opposingArguments', 'crossExamination', 'evidenceSuggestions',
+    'redLines', 'concessions', 'positionPlan',
+  ]) {
     if (!Array.isArray(room.dossier[key])) room.dossier[key] = [];
   }
   if (room.dossier.criterion !== null && !isPlainObject(room.dossier.criterion)) room.dossier.criterion = null;
+  if (isPlainObject(room.dossier.criterion)) {
+    room.dossier.criterion = {
+      main: asString(room.dossier.criterion.main),
+      alternatives: Array.isArray(room.dossier.criterion.alternatives) ? room.dossier.criterion.alternatives : [],
+      defense: asString(room.dossier.criterion.defense),
+      opponentCriterion: asString(room.dossier.criterion.opponentCriterion),
+    };
+  }
+  if (!isPlainObject(room.dossier.mootPlan)) room.dossier.mootPlan = emptyMootPlan();
+  if (!Array.isArray(room.dossier.mootPlan.rounds)) room.dossier.mootPlan.rounds = [];
+  if (!Array.isArray(room.dossier.mootPlan.rules)) room.dossier.mootPlan.rules = [];
   room.side = SIDES.includes(room.side) ? room.side : 'affirmative';
   room.format = FORMATS.includes(room.format) ? room.format : '华辩';
   room.debateType = DEBATE_TYPES.includes(room.debateType) ? room.debateType : 'auto';
@@ -203,6 +229,8 @@ function normalizeDossierPatch(patch, currentDossier) {
       out.criterion = null;
     } else if (isPlainObject(raw)) {
       const mainRaw = cleanText(raw.main, LIMITS.criterionMain);
+      const defense = cleanText(raw.defense, LIMITS.criterionDefense);
+      const opponentCriterion = cleanText(raw.opponentCriterion, LIMITS.criterionOpponent);
       const alternatives = [];
       for (const alt of Array.isArray(raw.alternatives) ? raw.alternatives : []) {
         const text = cleanText(alt, LIMITS.criterionAltItem);
@@ -212,7 +240,9 @@ function normalizeDossierPatch(patch, currentDossier) {
       }
       let main = mainRaw;
       if (!main && alternatives.length > 0) main = alternatives.shift();
-      out.criterion = main || alternatives.length ? { main, alternatives } : null;
+      out.criterion = main || alternatives.length || defense || opponentCriterion
+        ? { main, alternatives, defense, opponentCriterion }
+        : null;
     } else {
       throw new PrepError(400, 'criterion 应为对象或 null');
     }
@@ -328,11 +358,17 @@ function normalizeDossierPatch(patch, currentDossier) {
         evidenceNeeds.push({ id: needId, description, type });
         if (evidenceNeeds.length >= LIMITS.needsPerArgument) break;
       }
+      const rawLc = isPlainObject(raw.logicChain) ? raw.logicChain : {};
       argumentsOut.push({
         id,
         title: finalTitle,
         claim,
         mechanism: cleanText(raw.mechanism, LIMITS.argMechanism),
+        logicChain: {
+          sufficiency: cleanText(rawLc.sufficiency, LIMITS.logicChainItem),
+          necessity: cleanText(rawLc.necessity, LIMITS.logicChainItem),
+          clarity: cleanText(rawLc.clarity, LIMITS.logicChainItem),
+        },
         evidenceNeeds,
         priority: ARG_PRIORITIES.includes(raw.priority) ? raw.priority : 'support',
       });
@@ -386,6 +422,7 @@ function normalizeDossierPatch(patch, currentDossier) {
         id,
         title,
         evidence,
+        counterData: cleanText(raw.counterData, LIMITS.counterData),
         response: cleanText(raw.response, LIMITS.opposingResponse),
         priority: OPP_PRIORITIES.includes(raw.priority) ? raw.priority : 'should',
       });
@@ -424,13 +461,238 @@ function normalizeDossierPatch(patch, currentDossier) {
       used.add(id);
       crossOut.push({
         id,
+        stage: CROSS_STAGES.includes(normalizeCrossStage(raw.stage)) ? normalizeCrossStage(raw.stage) : '',
         question,
+        anchor: cleanText(raw.anchor, LIMITS.crossAnchor),
         expectedAnswer: cleanText(raw.expectedAnswer, LIMITS.crossExpected),
         followUp: cleanText(raw.followUp, LIMITS.crossFollowUp),
+        pullBack: cleanText(raw.pullBack, LIMITS.crossPullBack),
+        target: cleanText(raw.target, LIMITS.crossTarget),
       });
       if (crossOut.length >= LIMITS.cross) break;
     }
     out.crossExamination = crossOut;
+  }
+
+  // 底线与让步：redLines / concessions（缺 id 生成 red_/con_；已有 id 保留；去重；上限截断）
+  if (has(patch, 'redLines')) {
+    if (!Array.isArray(patch.redLines)) throw new PrepError(400, 'redLines 应为数组');
+    const old = Array.isArray(current.redLines) ? current.redLines : [];
+    const oldIds = new Set(old.map(r => r && r.id).filter(Boolean));
+    const oldByStatement = new Map();
+    for (const r of old) {
+      const key = String((r && r.statement) || '').trim();
+      if (key && !oldByStatement.has(key)) oldByStatement.set(key, r);
+    }
+    const used = new Set();
+    const seenStatements = new Set();
+    const redOut = [];
+    for (const raw of patch.redLines) {
+      if (!isPlainObject(raw)) continue;
+      const statement = cleanText(raw.statement, LIMITS.redLineStatement);
+      if (!statement || seenStatements.has(statement)) continue;
+      seenStatements.add(statement);
+      const rawId = asString(raw.id).trim();
+      const safe = rawId && rawId.length <= 48 && /^[A-Za-z0-9_-]+$/.test(rawId);
+      let id;
+      if (safe && oldIds.has(rawId) && !used.has(rawId)) id = rawId;
+      else {
+        const match = oldByStatement.get(statement);
+        if (match && !used.has(match.id)) id = match.id;
+        else if (safe && !used.has(rawId)) id = rawId;
+        else {
+          do { id = makeId('red', 4); } while (used.has(id));
+        }
+      }
+      used.add(id);
+      redOut.push({
+        id,
+        statement,
+        why: cleanText(raw.why, LIMITS.redLineWhy),
+        pushBack: cleanText(raw.pushBack, LIMITS.redLinePushBack),
+      });
+      if (redOut.length >= LIMITS.redLines) break;
+    }
+    out.redLines = redOut;
+  }
+
+  if (has(patch, 'concessions')) {
+    if (!Array.isArray(patch.concessions)) throw new PrepError(400, 'concessions 应为数组');
+    const old = Array.isArray(current.concessions) ? current.concessions : [];
+    const oldIds = new Set(old.map(c => c && c.id).filter(Boolean));
+    const oldByItem = new Map();
+    for (const c of old) {
+      const key = String((c && c.item) || '').trim();
+      if (key && !oldByItem.has(key)) oldByItem.set(key, c);
+    }
+    const used = new Set();
+    const seenItems = new Set();
+    const conOut = [];
+    for (const raw of patch.concessions) {
+      if (!isPlainObject(raw)) continue;
+      const item = cleanText(raw.item, LIMITS.concessionItem);
+      if (!item || seenItems.has(item)) continue;
+      seenItems.add(item);
+      const rawId = asString(raw.id).trim();
+      const safe = rawId && rawId.length <= 48 && /^[A-Za-z0-9_-]+$/.test(rawId);
+      let id;
+      if (safe && oldIds.has(rawId) && !used.has(rawId)) id = rawId;
+      else {
+        const match = oldByItem.get(item);
+        if (match && !used.has(match.id)) id = match.id;
+        else if (safe && !used.has(rawId)) id = rawId;
+        else {
+          do { id = makeId('con', 4); } while (used.has(id));
+        }
+      }
+      used.add(id);
+      conOut.push({
+        id,
+        item,
+        exchangeFor: cleanText(raw.exchangeFor, LIMITS.concessionExchangeFor),
+        script: cleanText(raw.script, LIMITS.concessionScript),
+      });
+      if (conOut.length >= LIMITS.concessions) break;
+    }
+    out.concessions = conOut;
+  }
+
+  // 辩位分工：positionPlan（position 别名归一到 一/二/三/四/自由辩；非法→跳过；缺 id 生成 pos_）
+  if (has(patch, 'positionPlan')) {
+    if (!Array.isArray(patch.positionPlan)) throw new PrepError(400, 'positionPlan 应为数组');
+    const old = Array.isArray(current.positionPlan) ? current.positionPlan : [];
+    const oldIds = new Set(old.map(p => p && p.id).filter(Boolean));
+    const oldByPosition = new Map();
+    for (const p of old) {
+      const pos = normalizePosition(p && p.position);
+      if (pos && !oldByPosition.has(pos)) oldByPosition.set(pos, p);
+    }
+    const used = new Set();
+    const seenPositions = new Set();
+    const posOut = [];
+    for (const raw of patch.positionPlan) {
+      if (!isPlainObject(raw)) continue;
+      const position = normalizePosition(raw.position);
+      if (!position || seenPositions.has(position)) continue;
+      seenPositions.add(position);
+      const rawId = asString(raw.id).trim();
+      const safe = rawId && rawId.length <= 48 && /^[A-Za-z0-9_-]+$/.test(rawId);
+      let id;
+      if (safe && oldIds.has(rawId) && !used.has(rawId)) id = rawId;
+      else {
+        const match = oldByPosition.get(position);
+        if (match && !used.has(match.id)) id = match.id;
+        else if (safe && !used.has(rawId)) id = rawId;
+        else {
+          do { id = makeId('pos', 4); } while (used.has(id));
+        }
+      }
+      used.add(id);
+      const actions = [];
+      for (const a of Array.isArray(raw.actions) ? raw.actions : []) {
+        const text = cleanText(a, LIMITS.positionActionLen);
+        if (!text || actions.includes(text)) continue;
+        actions.push(text);
+        if (actions.length >= LIMITS.positionActions) break;
+      }
+      const pitfalls = [];
+      for (const p of Array.isArray(raw.pitfalls) ? raw.pitfalls : []) {
+        const text = cleanText(p, LIMITS.positionPitfallLen);
+        if (!text || pitfalls.includes(text)) continue;
+        pitfalls.push(text);
+        if (pitfalls.length >= LIMITS.positionPitfalls) break;
+      }
+      posOut.push({
+        id,
+        position,
+        focus: cleanText(raw.focus, LIMITS.positionFocus),
+        actions,
+        pitfalls,
+      });
+      if (posOut.length >= LIMITS.positionPlan) break;
+    }
+    out.positionPlan = posOut;
+  }
+
+  // 模考计划：mootPlan { rounds, rules }
+  if (has(patch, 'mootPlan')) {
+    const raw = patch.mootPlan;
+    if (raw === null) {
+      out.mootPlan = emptyMootPlan();
+    } else if (!isPlainObject(raw)) {
+      throw new PrepError(400, 'mootPlan 应为对象或 null');
+    } else {
+      const old = isPlainObject(current.mootPlan) ? current.mootPlan : emptyMootPlan();
+      const oldRounds = Array.isArray(old.rounds) ? old.rounds : [];
+      const oldIds = new Set(oldRounds.map(r => r && r.id).filter(Boolean));
+      const oldByName = new Map();
+      for (const r of oldRounds) {
+        const key = String((r && r.name) || '').trim();
+        if (key && !oldByName.has(key)) oldByName.set(key, r);
+      }
+      if (raw.rounds !== undefined && !Array.isArray(raw.rounds)) {
+        throw new PrepError(400, 'mootPlan.rounds 应为数组');
+      }
+      if (raw.rules !== undefined && !Array.isArray(raw.rules)) {
+        throw new PrepError(400, 'mootPlan.rules 应为数组');
+      }
+      const used = new Set();
+      const seenNames = new Set();
+      const rounds = [];
+      for (const rr of Array.isArray(raw.rounds) ? raw.rounds : []) {
+        if (!isPlainObject(rr)) continue;
+        const goal = cleanText(rr.goal, LIMITS.mootGoal);
+        let name = cleanText(rr.name, LIMITS.mootName);
+        const tasks = [];
+        for (const t of Array.isArray(rr.tasks) ? rr.tasks : []) {
+          const text = cleanText(t, LIMITS.mootTaskLen);
+          if (!text || tasks.includes(text)) continue;
+          tasks.push(text);
+          if (tasks.length >= LIMITS.mootTasks) break;
+        }
+        const checkpoints = [];
+        for (const c of Array.isArray(rr.checkpoints) ? rr.checkpoints : []) {
+          const text = cleanText(c, LIMITS.mootCheckpointLen);
+          if (!text || checkpoints.includes(text)) continue;
+          checkpoints.push(text);
+          if (checkpoints.length >= LIMITS.mootCheckpoints) break;
+        }
+        if (!name && !goal && tasks.length === 0 && checkpoints.length === 0) continue;
+        if (!name) name = `模辩 ${rounds.length + 1}`;
+        if (seenNames.has(name)) continue;
+        seenNames.add(name);
+        const rawId = asString(rr.id).trim();
+        const safe = rawId && rawId.length <= 48 && /^[A-Za-z0-9_-]+$/.test(rawId);
+        let id;
+        if (safe && oldIds.has(rawId) && !used.has(rawId)) id = rawId;
+        else {
+          const match = oldByName.get(name);
+          if (match && !used.has(match.id)) id = match.id;
+          else if (safe && !used.has(rawId)) id = rawId;
+          else {
+            do { id = makeId('moot', 4); } while (used.has(id));
+          }
+        }
+        used.add(id);
+        rounds.push({ id, name, goal, tasks, checkpoints });
+        if (rounds.length >= LIMITS.mootRounds) break;
+      }
+      // rounds 缺省时保留旧值；只有显式传 rounds 才整体替换
+      const finalRounds = raw.rounds === undefined ? oldRounds : rounds;
+      let rules;
+      if (raw.rules === undefined) {
+        rules = Array.isArray(old.rules) ? old.rules : [];
+      } else {
+        rules = [];
+        for (const r of raw.rules) {
+          const text = cleanText(r, LIMITS.mootRuleLen);
+          if (!text || rules.includes(text)) continue;
+          rules.push(text);
+          if (rules.length >= LIMITS.mootRules) break;
+        }
+      }
+      out.mootPlan = { rounds: finalRounds, rules };
+    }
   }
 
   return out;
@@ -655,7 +917,7 @@ function createPrepService(options = {}) {
       system: messages.system,
       user: messages.user,
       modelConfig: body.modelConfig,
-      maxTokens: 3600,
+      maxTokens: 4000,
       temperature: 0.45,
       label: '生成论点提纲',
     });
@@ -671,6 +933,10 @@ function createPrepService(options = {}) {
       arguments: normalized.arguments,
       opposingArguments: normalized.opposingArguments,
       crossExamination: normalized.crossExamination,
+      redLines: normalized.redLines,
+      concessions: normalized.concessions,
+      positionPlan: normalized.positionPlan,
+      mootPlan: normalized.mootPlan,
       evidenceSuggestions: normalized.evidenceSuggestions,
       suggestionsGeneratedAt: normalized.suggestionsGeneratedAt,
       generatedAt: now,
@@ -694,7 +960,7 @@ function createPrepService(options = {}) {
       system: messages.system,
       user: messages.user,
       modelConfig: body.modelConfig,
-      maxTokens: 3600,
+      maxTokens: 4000,
       temperature: 0.35,
       label: '生成证据检索建议',
     });
@@ -1116,4 +1382,4 @@ function createPrepService(options = {}) {
   };
 }
 
-module.exports = { createPrepService, DEFAULT_DATA_FILE, hydrateRoom };
+module.exports = { createPrepService, DEFAULT_DATA_FILE, hydrateRoom, normalizeDossierPatch };

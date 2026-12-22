@@ -7,6 +7,18 @@
  */
 const { clone, asString, LIMITS } = require('./constants');
 
+function emptyLogicChain() {
+  return { sufficiency: '', necessity: '', clarity: '' };
+}
+
+function emptyMootPlan() {
+  return { rounds: [], rules: [] };
+}
+
+/**
+ * 备赛档案默认结构（docs/calibration-spec.md §2）。
+ * 旧房间缺字段时由 hydrateRoom / 各读取方按此补齐；新字段均可为空。
+ */
 function emptyDossier() {
   return {
     definitions: [],
@@ -19,6 +31,11 @@ function emptyDossier() {
     generatedAt: null,
     outlineVersion: 0,
     suggestionsGeneratedAt: null,
+    // 培训口径新增（2026-12 校准）
+    redLines: [],
+    concessions: [],
+    positionPlan: [],
+    mootPlan: emptyMootPlan(),
   };
 }
 
@@ -40,6 +57,41 @@ function emptyRoom() {
   };
 }
 
+/** 论点/预判/质询/检索建议在旧数据中可能缺新字段：读取时补齐（不落盘） */
+function withCompatDossier(rawDossier) {
+  const d = rawDossier && typeof rawDossier === 'object' ? rawDossier : {};
+  const out = { ...emptyDossier(), ...d };
+  out.arguments = (Array.isArray(d.arguments) ? d.arguments : []).map(arg => {
+    if (!arg || typeof arg !== 'object') return arg;
+    return { ...arg, logicChain: { ...emptyLogicChain(), ...(arg.logicChain && typeof arg.logicChain === 'object' ? arg.logicChain : {}) } };
+  });
+  out.opposingArguments = (Array.isArray(d.opposingArguments) ? d.opposingArguments : []).map(opp => (
+    opp && typeof opp === 'object' ? { ...opp, counterData: asString(opp.counterData) } : opp
+  ));
+  out.crossExamination = (Array.isArray(d.crossExamination) ? d.crossExamination : []).map(cx => (
+    cx && typeof cx === 'object'
+      ? { ...cx, stage: asString(cx.stage), anchor: asString(cx.anchor), pullBack: asString(cx.pullBack), target: asString(cx.target) }
+      : cx
+  ));
+  out.evidenceSuggestions = (Array.isArray(d.evidenceSuggestions) ? d.evidenceSuggestions : []).map(s => {
+    if (!s || typeof s !== 'object') return s;
+    return {
+      ...s,
+      queries: (Array.isArray(s.queries) ? s.queries : []).map(q => {
+        if (!q || typeof q !== 'object') return q;
+        return { ...q, kind: ['support', 'counter', 'verify'].includes(q.kind) ? q.kind : 'support' };
+      }),
+    };
+  });
+  out.redLines = Array.isArray(d.redLines) ? d.redLines : [];
+  out.concessions = Array.isArray(d.concessions) ? d.concessions : [];
+  out.positionPlan = Array.isArray(d.positionPlan) ? d.positionPlan : [];
+  out.mootPlan = d.mootPlan && typeof d.mootPlan === 'object' && !Array.isArray(d.mootPlan)
+    ? { rounds: Array.isArray(d.mootPlan.rounds) ? d.mootPlan.rounds : [], rules: Array.isArray(d.mootPlan.rules) ? d.mootPlan.rules : [] }
+    : emptyMootPlan();
+  return out;
+}
+
 /**
  * 计算 evidenceNeeds 覆盖关系与房间统计。
  * covered 口径：materials 中存在 material.needId === need.id（同一 needId 可被多条材料覆盖）。
@@ -48,7 +100,7 @@ function serializeRoom(rawRoom) {
   const room = clone(rawRoom) || emptyRoom();
   const members = Array.isArray(room.members) ? room.members : [];
   const materials = Array.isArray(room.materials) ? room.materials : [];
-  const dossier = { ...emptyDossier(), ...(room.dossier && typeof room.dossier === 'object' ? room.dossier : {}) };
+  const dossier = withCompatDossier(room.dossier);
 
   // needId -> 材料 id 列表（按资料创建顺序）
   const materialsByNeed = new Map();
@@ -58,10 +110,12 @@ function serializeRoom(rawRoom) {
     materialsByNeed.get(m.needId).push(m.id);
   }
 
+  // 保留 logicChain 等新字段（withCompatDossier 已补齐）
   const argumentsList = (Array.isArray(dossier.arguments) ? dossier.arguments : []).map(arg => {
     const needs = Array.isArray(arg.evidenceNeeds) ? arg.evidenceNeeds : [];
     return {
       ...arg,
+      logicChain: arg.logicChain,
       evidenceNeeds: needs.map(need => {
         const materialIds = materialsByNeed.get(need.id) || [];
         return { ...need, covered: materialIds.length > 0, materialIds: [...materialIds] };
@@ -147,6 +201,9 @@ function buildMaterialsContext(materials, {
 module.exports = {
   emptyDossier,
   emptyRoom,
+  emptyLogicChain,
+  emptyMootPlan,
+  withCompatDossier,
   serializeRoom,
   serializeRoomSummary,
   buildMaterialsContext,

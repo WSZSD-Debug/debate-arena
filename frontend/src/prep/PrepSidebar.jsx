@@ -1,15 +1,16 @@
-import { DIMENSION_TONE, levelOfScore, levelTone } from './prepUtils';
+import { DIMENSION_TONE, dimensionWeightsText, levelOfScore, levelTone } from './prepUtils';
 import { PrepIcon, PrepInlineError, PrepLoading, PrepScoreRing } from './PrepUi';
 
 const READINESS_HINT = {
-  起步: '先把辩题设定与判准补齐，再照下一步建议推进。',
-  成形: '框架已有雏形，重点补证据与攻防预判。',
-  扎实: '准备比较完整，下一步去实战里检验。',
+  起步: '先把辩题设定与判准（含防御）补齐，再照下一步建议推进。',
+  成形: '框架已有雏形，重点补证据、逻辑链与攻防预判。',
+  扎实: '准备比较完整，下一步去实战里检验并回补缺口。',
   可上场: '各项准备到位，可以上场检验并复盘了。',
 };
 
 /**
- * 左侧固定摘要：备赛就绪度环 + 4 维度条 + 数据概览 + 资料收集路线图入口。
+ * 左侧固定摘要：备赛就绪度环 + 5 维度条（setup/framework/research/clash/drill）+ 数据概览 + 资料收集路线图入口。
+ * 维度与权重均从 guide.dimensions / guide.meta.weights 动态读取，不硬编码旧 4 维文案。
  * 备赛步骤清单在「智能引导」标签页顶部展示（更醒目、可点击跳转），避免侧栏过高需要内部滚动。
  * 桌面 sticky，≤960px 时随页面纵向堆叠在标签页上方。
  */
@@ -46,6 +47,18 @@ export default function PrepSidebar({ room, guide, guideLoading, guideError, onN
   const readiness = Math.max(0, Math.min(100, Number(guide?.readiness) || 0));
   const level = guide?.level || levelOfScore(readiness);
   const dimensions = Array.isArray(guide?.dimensions) ? guide.dimensions : [];
+  // 权重说明从 guide.meta.weights 动态读取（缺失时降级到 dimensions[].weight / 默认五维权重）
+  const weightsText = dimensionWeightsText(guide);
+  const weightsFallbackText =
+    dimensions.length > 0
+      ? `按 ${dimensions.length} 个维度加权（权重见下方各维度）`
+      : '按辩题设定、拆题立论、资料证据、攻防质询与辩位演练五个维度加权';
+
+  // 培训口径补充概览：底线/让步、辩位分工、模考轮次（旧数据缺失按 0 处理）
+  const redLines = Array.isArray(dossier.redLines) ? dossier.redLines : [];
+  const concessions = Array.isArray(dossier.concessions) ? dossier.concessions : [];
+  const positionPlan = Array.isArray(dossier.positionPlan) ? dossier.positionPlan : [];
+  const mootRounds = Array.isArray(dossier.mootPlan?.rounds) ? dossier.mootPlan.rounds : [];
 
   return (
     <aside className="prep-side" aria-label="备赛总览">
@@ -79,7 +92,7 @@ export default function PrepSidebar({ room, guide, guideLoading, guideError, onN
                   <span className="prep-readiness-max">满分 100</span>
                 </div>
                 <p className="prep-readiness-hint">{READINESS_HINT[level] || READINESS_HINT.起步}</p>
-                <p className="prep-readiness-formula">4 个维度加权：辩题设定 15% · 论证框架 30% · 资料证据 30% · 攻防准备 25%</p>
+                <p className="prep-readiness-formula">{weightsText || weightsFallbackText}</p>
               </div>
             </div>
 
@@ -160,9 +173,25 @@ export default function PrepSidebar({ room, guide, guideLoading, guideError, onN
             </span>
             <span className="prep-stat-label">已检索建议</span>
           </button>
-          <button type="button" className="prep-stat" onClick={() => onNavigate('outline')} title="查看预判对方论点">
+          <button type="button" className="prep-stat" onClick={() => onNavigate('outline')} title="查看预判对方论点与数据对冲">
             <span className="prep-stat-num prep-stat-num-amber">{opposing.length}</span>
             <span className="prep-stat-label">预判对方</span>
+          </button>
+          <button type="button" className="prep-stat" onClick={() => onNavigate('outline')} title="查看底线口供与可让步项">
+            <span className="prep-stat-num prep-stat-num-rose">{redLines.length || 0}</span>
+            <span className="prep-stat-label">底线口供</span>
+          </button>
+          <button type="button" className="prep-stat" onClick={() => onNavigate('outline')} title="查看让步项与交换条件">
+            <span className="prep-stat-num">{concessions.length || 0}</span>
+            <span className="prep-stat-label">可让步项</span>
+          </button>
+          <button type="button" className="prep-stat" onClick={() => onNavigate('outline')} title="查看辩位分工（一/二/三/四辩与自由辩）">
+            <span className="prep-stat-num prep-stat-num-violet">{positionPlan.length || 0}</span>
+            <span className="prep-stat-label">辩位分工</span>
+          </button>
+          <button type="button" className="prep-stat" onClick={() => onNavigate('guide', { type: 'drill-plan' })} title="查看模考计划与培训技术动作卡">
+            <span className="prep-stat-num prep-stat-num-teal">{mootRounds.length || 0}</span>
+            <span className="prep-stat-label">模考轮次</span>
           </button>
         </div>
       </section>

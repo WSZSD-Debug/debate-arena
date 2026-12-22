@@ -34,6 +34,30 @@ const OPP_PRIORITY_LABEL = { must: '必须回应', should: '应当回应', 'can-
 const ADVANTAGES = ['ours', 'theirs', 'neutral'];
 const ADVANTAGE_LABEL = { ours: '我方优势', theirs: '对方优势', neutral: '均势' };
 
+/** 质询阶段（三辩「摸—打—结—堵」，见 docs/calibration-spec.md §2） */
+const CROSS_STAGES = ['摸', '打', '结', '堵'];
+const CROSS_STAGE_LABEL = {
+  摸: '摸（简单问题探前提/底线）',
+  打: '打（追占比/数据/举证/机制）',
+  结: '结（当场小结锚定结论）',
+  堵: '堵（跑偏/回避时拉回）',
+};
+
+/** 辩位（一辩/二辩/三辩/四辩/自由辩）与别名归一 */
+const POSITIONS = ['一辩', '二辩', '三辩', '四辩', '自由辩'];
+const POSITION_ALIAS_MAP = {
+  '一辩': '一辩', '正方一辩': '一辩', '反方一辩': '一辩', '一辩手': '一辩', '1辩': '一辩',
+  'arg1': '一辩', 'arg_1': '一辩', 'first': '一辩', 'firstspeaker': '一辩',
+  '二辩': '二辩', '正方二辩': '二辩', '反方二辩': '二辩', '二辩手': '二辩', '2辩': '二辩',
+  'arg2': '二辩', 'arg_2': '二辩', 'second': '二辩', 'secondspeaker': '二辩',
+  '三辩': '三辩', '正方三辩': '三辩', '反方三辩': '三辩', '三辩手': '三辩', '3辩': '三辩',
+  'arg3': '三辩', 'arg_3': '三辩', 'third': '三辩', 'thirdspeaker': '三辩',
+  '四辩': '四辩', '正方四辩': '四辩', '反方四辩': '四辩', '四辩手': '四辩', '4辩': '四辩',
+  'arg4': '四辩', 'arg_4': '四辩', 'fourth': '四辩', 'fourthspeaker': '四辩',
+  '自由辩': '自由辩', '自由辩论': '自由辩', '自由辩论手': '自由辩', '自由辩手': '自由辩',
+  'free': '自由辩', 'freedebate': '自由辩', 'free_debate': '自由辩', 'freedebater': '自由辩',
+};
+
 /** 字符串/数组上限（契约 2.2 通用校验）。超限策略：房间字段 400；资料/提纲字段截断。 */
 const LIMITS = {
   topic: 200,
@@ -55,7 +79,7 @@ const LIMITS = {
   suggestionCounter: 300,
   suggestionTips: 300,
   suggestions: 24,
-  queriesPerSuggestion: 5,
+  queriesPerSuggestion: 6,
   sourcePriority: 6,
   sourcePriorityItem: 30,
   definitions: 8,
@@ -65,6 +89,8 @@ const LIMITS = {
   criterionMain: 300,
   criterionAlt: 6,
   criterionAltItem: 200,
+  criterionDefense: 800,
+  criterionOpponent: 400,
   battlefields: 10,
   battlefieldName: 80,
   battlefieldNote: 300,
@@ -72,6 +98,7 @@ const LIMITS = {
   argTitle: 120,
   argClaim: 600,
   argMechanism: 1000,
+  logicChainItem: 600,
   needsPerArgument: 8,
   needDescription: 300,
   needType: 40,
@@ -79,10 +106,39 @@ const LIMITS = {
   opposingTitle: 120,
   opposingEvidence: 600,
   opposingResponse: 1000,
+  counterData: 800,
   cross: 20,
   crossQuestion: 300,
   crossExpected: 500,
   crossFollowUp: 500,
+  crossStage: 40,
+  crossAnchor: 400,
+  crossPullBack: 400,
+  crossTarget: 120,
+  redLines: 8,
+  redLineStatement: 240,
+  redLineWhy: 240,
+  redLinePushBack: 240,
+  concessions: 8,
+  concessionItem: 160,
+  concessionExchangeFor: 240,
+  concessionScript: 240,
+  positionPlan: 6,
+  positionName: 20,
+  positionFocus: 400,
+  positionActions: 8,
+  positionActionLen: 240,
+  positionPitfalls: 6,
+  positionPitfallLen: 240,
+  mootRounds: 6,
+  mootName: 80,
+  mootGoal: 300,
+  mootTasks: 8,
+  mootTaskLen: 240,
+  mootCheckpoints: 8,
+  mootCheckpointLen: 240,
+  mootRules: 10,
+  mootRuleLen: 240,
   validationReports: 20,
   idLen: 64,
   name: 100,
@@ -183,8 +239,7 @@ function parseHttpUrl(raw) {
   return null;
 }
 
-/** 用于标题/关键词比较的文本归一化：小写、去空白与常见标点 */
-function normText(raw) {
+/** 用于标题/关键词比较的文本归一化：小写、去空白与常见标点 */function normText(raw) {
   return asString(raw)
     .toLowerCase()
     .replace(/[\s\u3000·,，。.、:：;；!！?？'"“”‘’()（）\[\]【】《》<>〈〉\-—_/\\|]+/g, '');
@@ -221,6 +276,36 @@ function makeCode() {
   return code;
 }
 
+/** 质询阶段规范化：合法枚举（摸/打/结/堵）返回原值；否则 '' */
+function normalizeCrossStage(raw) {
+  const s = asString(raw).trim();
+  if (!s) return '';
+  if (CROSS_STAGES.includes(s)) return s;
+  // 兼容模型写「摸阶段」「第1步：摸」等带修饰的形式：仅当恰好出现一个阶段字时才接受
+  const hits = CROSS_STAGES.filter(st => s.includes(st));
+  return hits.length === 1 ? hits[0] : '';
+}
+
+/**
+ * 辩位别名归一：正方一辩/反方一辩/一辩/自由辩论/arg1.. → 一辩/二辩/三辩/四辩/自由辩。
+ * 认不出返回 ''。
+ */
+function normalizePosition(raw) {
+  const s = asString(raw).trim();
+  if (!s) return '';
+  if (POSITIONS.includes(s)) return s;
+  const compact = s.replace(/\s+/g, '').toLowerCase();
+  if (POSITION_ALIAS_MAP[compact]) return POSITION_ALIAS_MAP[compact];
+  if (compact.includes('自由辩')) return '自由辩';
+  const hits = POSITIONS.filter(p => p !== '自由辩' && compact.includes(p));
+  return hits.length === 1 ? hits[0] : '';
+}
+
+/** 枚举规范化：在允许列表中返回原值，否则返回 fallback */
+function pickEnum(raw, allowed, fallback = '') {
+  return allowed.includes(raw) ? raw : fallback;
+}
+
 module.exports = {
   SIDES,
   SIDE_LABEL,
@@ -237,6 +322,10 @@ module.exports = {
   OPP_PRIORITY_LABEL,
   ADVANTAGES,
   ADVANTAGE_LABEL,
+  CROSS_STAGES,
+  CROSS_STAGE_LABEL,
+  POSITIONS,
+  POSITION_ALIAS_MAP,
   LIMITS,
   PROMPT_LIMITS,
   randomHex,
@@ -255,4 +344,7 @@ module.exports = {
   parseHttpUrl,
   normText,
   normalizeTags,
+  normalizeCrossStage,
+  normalizePosition,
+  pickEnum,
 };

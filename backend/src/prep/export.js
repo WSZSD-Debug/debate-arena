@@ -12,11 +12,14 @@ const {
   OPP_PRIORITY_LABEL,
   ADVANTAGE_LABEL,
   CREDIBILITY_LABEL,
+  CROSS_STAGE_LABEL,
   asString,
   truncate,
 } = require('./constants');
 const { serializeRoom } = require('./serialize');
 const { buildGuide } = require('./guide');
+
+const QUERY_KIND_LABEL = { support: '正查', counter: '反查', verify: '口径核实' };
 
 function oneLine(text) {
   return asString(text).replace(/\s+/g, ' ').trim();
@@ -75,6 +78,12 @@ function buildExportMarkdown(rawRoom, { now = new Date().toISOString() } = {}) {
   const suggestions = Array.isArray(dossier.evidenceSuggestions) ? dossier.evidenceSuggestions : [];
   const definitions = Array.isArray(dossier.definitions) ? dossier.definitions : [];
   const battlefields = Array.isArray(dossier.battlefields) ? dossier.battlefields : [];
+  const redLines = Array.isArray(dossier.redLines) ? dossier.redLines : [];
+  const concessions = Array.isArray(dossier.concessions) ? dossier.concessions : [];
+  const positionPlan = Array.isArray(dossier.positionPlan) ? dossier.positionPlan : [];
+  const mootPlan = dossier.mootPlan && typeof dossier.mootPlan === 'object' ? dossier.mootPlan : { rounds: [], rules: [] };
+  const mootRounds = Array.isArray(mootPlan.rounds) ? mootPlan.rounds : [];
+  const mootRules = Array.isArray(mootPlan.rules) ? mootPlan.rules : [];
   const reports = Array.isArray(room.validationReports) ? room.validationReports : [];
   const guide = buildGuide(room);
   const sideLabel = SIDE_LABEL[room.side] || '正方';
@@ -112,8 +121,12 @@ function buildExportMarkdown(rawRoom, { now = new Date().toISOString() } = {}) {
     push(`- **主判准**：${mdText(dossier.criterion.main)}`);
     const alts = Array.isArray(dossier.criterion.alternatives) ? dossier.criterion.alternatives.filter(Boolean) : [];
     if (alts.length) push(`- **备选/防守判准**：${alts.map(a => mdText(a)).join('；')}`);
+    push(`- **判准防御**：${dossier.criterion && asString(dossier.criterion.defense).trim() ? mdText(dossier.criterion.defense) : '（尚未填写判准防御：为什么我方判准更合题）'}`);
+    push(`- **预判对方判准**：${dossier.criterion && asString(dossier.criterion.opponentCriterion).trim() ? mdText(dossier.criterion.opponentCriterion) : '（尚未预判对方判准）'}`);
   } else {
     push('（尚未确定主判准）');
+    push(`- **判准防御**：${dossier.criterion && asString(dossier.criterion.defense).trim() ? mdText(dossier.criterion.defense) : '（尚未填写判准防御：为什么我方判准更合题）'}`);
+    push(`- **预判对方判准**：${dossier.criterion && asString(dossier.criterion.opponentCriterion).trim() ? mdText(dossier.criterion.opponentCriterion) : '（尚未预判对方判准）'}`);
   }
   push('', '### 3. 战场', '');
   if (battlefields.length) {
@@ -133,6 +146,13 @@ function buildExportMarkdown(rawRoom, { now = new Date().toISOString() } = {}) {
       push(`### ${i + 1}. [${ARG_PRIORITY_LABEL[arg.priority] || '支撑'}] ${mdText(arg.title)}`, '');
       push(`- **主张**：${mdText(arg.claim)}`);
       push(`- **机制**：${mdText(arg.mechanism)}`);
+      const lc = arg.logicChain && typeof arg.logicChain === 'object' ? arg.logicChain : {};
+      const lcLabel = { sufficiency: '充分性', necessity: '必要性', clarity: '清晰性' };
+      const lcParts = ['sufficiency', 'necessity', 'clarity'].map(k => {
+        const v = asString(lc[k]).trim();
+        return `${lcLabel[k]}：${v ? mdText(v) : '待补'}`;
+      });
+      push(`- **逻辑链自检**：${lcParts.join(' ｜ ')}`);
       const needs = Array.isArray(arg.evidenceNeeds) ? arg.evidenceNeeds : [];
       if (needs.length) {
         push('- **证据需求**：');
@@ -160,6 +180,7 @@ function buildExportMarkdown(rawRoom, { now = new Date().toISOString() } = {}) {
     for (const o of opposing) {
       push(`- **[${OPP_PRIORITY_LABEL[o.priority] || '应当回应'}] ${mdText(o.title)}**`);
       push(`  - 对方可能引用的论据：${mdText(o.evidence)}`);
+      push(`  - 数据对冲/口径拆解：${asString(o.counterData).trim() ? mdText(o.counterData) : '（尚未准备数据对冲：对方可能用什么反数据、口径怎么拆）'}`);
       push(`  - 我方回应：${mdText(o.response)}`);
     }
   } else {
@@ -168,15 +189,76 @@ function buildExportMarkdown(rawRoom, { now = new Date().toISOString() } = {}) {
   push('');
 
   // ---------- 质询问题 ----------
-  push('### 质询问题', '');
+  push('### 质询问题（摸—打—结—堵）', '');
   if (cross.length) {
     cross.forEach((c, i) => {
-      push(`${i + 1}. **问**：${mdText(c.question)}`);
+      const stage = asString(c.stage).trim();
+      const stageMark = CROSS_STAGE_LABEL[stage] ? `[${stage}] ` : '';
+      push(`${i + 1}. ${stageMark}**问**：${mdText(c.question)}`);
+      if (CROSS_STAGE_LABEL[stage]) push(`   - 阶段：${CROSS_STAGE_LABEL[stage]}`);
+      push(`   - 锚点：${asString(c.anchor).trim() ? mdText(c.anchor) : '（尚未写锚点/小结句）'}`);
+      push(`   - 拉回话术：${asString(c.pullBack).trim() ? mdText(c.pullBack) : '（尚未写拉回话术）'}`);
+      push(`   - 建议对象：${asString(c.target).trim() ? mdText(c.target) : '（尚未指定盘问对象）'}`);
       push(`   - 预期回答：${mdText(c.expectedAnswer)}`);
       push(`   - 追问：${mdText(c.followUp)}`);
     });
   } else {
     push('（尚未设计质询问题）');
+  }
+  push('');
+
+  // ---------- 底线与让步 ----------
+  push('### 底线与让步', '');
+  push('**底线口供（绝不能松口）**', '');
+  if (redLines.length) {
+    for (const r of redLines) {
+      push(`- **${mdText(r.statement)}**`);
+      push(`  - 为什么不能松口：${asString(r.why).trim() ? mdText(r.why) : '（尚未填写）'}`);
+      push(`  - 对方压迫时怎么顶回去：${asString(r.pushBack).trim() ? mdText(r.pushBack) : '（尚未填写）'}`);
+    }
+  } else {
+    push('（尚未确定底线口供）');
+  }
+  push('', '**可让步项与交换条件**', '');
+  if (concessions.length) {
+    for (const c of concessions) {
+      push(`- **让**：${mdText(c.item)}`);
+      push(`  - 换取：${asString(c.exchangeFor).trim() ? mdText(c.exchangeFor) : '（尚未填写交换条件）'}`);
+      push(`  - 让步话术：${asString(c.script).trim() ? mdText(c.script) : '（尚未填写）'}`);
+    }
+  } else {
+    push('（尚未准备可让步项）');
+  }
+  push('');
+
+  // ---------- 辩位分工 ----------
+  push('### 辩位分工', '');
+  if (positionPlan.length) {
+    for (const p of positionPlan) {
+      push(`- **${mdText(p.position)}**：${asString(p.focus).trim() ? mdText(p.focus) : '（尚未填写本辩位重点）'}`);
+      const acts = Array.isArray(p.actions) ? p.actions.filter(Boolean) : [];
+      push(`  - 关键动作：${acts.length ? acts.map(a => mdText(a)).join('；') : '（尚未填写）'}`);
+      const pits = Array.isArray(p.pitfalls) ? p.pitfalls.filter(Boolean) : [];
+      push(`  - 避坑：${pits.length ? pits.map(a => mdText(a)).join('；') : '（尚未填写）'}`);
+    }
+  } else {
+    push('（尚未安排辩位分工）');
+  }
+  push('');
+
+  // ---------- 模考计划 ----------
+  push('### 模考计划', '');
+  if (mootRounds.length) {
+    for (const r of mootRounds) {
+      push(`- **${mdText(r.name)}**：${asString(r.goal).trim() ? mdText(r.goal) : '（尚未填写目标）'}`);
+      const tasks = Array.isArray(r.tasks) ? r.tasks.filter(Boolean) : [];
+      if (tasks.length) push(`  - 任务：${tasks.map(t => mdText(t)).join('；')}`);
+      const cps = Array.isArray(r.checkpoints) ? r.checkpoints.filter(Boolean) : [];
+      push(`  - 检查点：${cps.length ? cps.map(c => mdText(c)).join('；') : '（尚未填写检查点）'}`);
+    }
+    if (mootRules.length) push(`- **模考规则**：${mootRules.map(r => mdText(r)).join('；')}`);
+  } else {
+    push('（尚未制定模考计划）');
   }
   push('');
 
@@ -190,7 +272,10 @@ function buildExportMarkdown(rawRoom, { now = new Date().toISOString() } = {}) {
       push(`- **状态**：${s.status === 'searched' ? '已检索' : '待检索'}`);
       if (s.queries && s.queries.length) {
         push('- **检索词**：');
-        for (const q of s.queries) push(`  - \`${oneLine(q.query)}\`${q.purpose ? ` — ${mdText(q.purpose)}` : ''}`);
+        for (const q of s.queries) {
+          const kindLabel = QUERY_KIND_LABEL[q.kind] || '正查';
+          push(`  - [${kindLabel}] \`${oneLine(q.query)}\`${q.purpose ? ` — ${mdText(q.purpose)}` : ''}`);
+        }
       }
       if (s.sourcePriority && s.sourcePriority.length) push(`- **来源优先级**：${s.sourcePriority.map(x => mdText(x)).join(' > ')}`);
       if (s.counterSearch) push(`- **反面检索**：${mdText(s.counterSearch)}`);
@@ -234,7 +319,7 @@ function buildExportMarkdown(rawRoom, { now = new Date().toISOString() } = {}) {
     const pct = v => (typeof v === 'number' ? `${Math.round(v * 100)}%` : '—');
     push(`- **证据覆盖率**：${pct(m.evidenceCoverage)}　｜　**检索执行率**：${pct(m.searchedSuggestionRate)}`);
     push(`- **备赛资料引用占比**：${pct(m.prepCitationShare)}　｜　**引用有效率**：${pct(m.citationValidity)}`);
-    push(`- **论点覆盖**：${pct(m.argumentCoverage)}　｜　**攻防预判命中率**：${pct(m.opponentHitRate)}`);
+    push(`- **论点覆盖**：${pct(m.argumentCoverage)}　｜　**机制举证覆盖**：${pct(m.mechanismCoverage)}　｜　**攻防预判命中率**：${pct(m.opponentHitRate)}`);
     const sugs = Array.isArray(report.suggestions) ? report.suggestions : [];
     if (sugs.length) {
       push('', '**改进建议**：');

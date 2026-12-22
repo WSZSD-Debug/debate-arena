@@ -292,26 +292,52 @@ async function main() {
     ok(await evaluate(`document.body.innerText.includes('备赛工作台') && document.body.innerText.includes('独立模块')`), '导航含「备赛工作台 · 独立模块」');
     ok(await evaluate(`['辩题分析','赛制配置','AI 辩论','观战大厅'].every(t => [...document.querySelectorAll('.navbar-tabs button')].some(b => b.textContent.includes(t)))`), '导航含竞技场各入口（分析/配置/辩论/观战大厅）');
     await waitFor(`document.body.innerText.includes('人工智能的发展对人类利大于弊') && document.body.innerText.includes('论点提纲')`, '备赛房间加载');
+    await waitFor(`document.querySelectorAll('.prep-tcard').length >= 5`, '培训技术动作卡渲染', 20000);
+    await waitFor(`document.querySelectorAll('.prep-drill-round').length >= 3`, '模考计划渲染', 20000);
     await sleep(500);
     await screenshot('01-prep-guide.png');
-    ok(true, '备赛工作台智能引导渲染（含 readiness/步骤/下一步/路线图）');
+    ok(true, '备赛工作台智能引导渲染（含 readiness/8 步/下一步/路线图/技术动作卡/模考计划）');
     ok(await evaluate(`document.body.innerText.includes('资料收集路线图') || document.body.innerText.includes('路线图')`), '资料收集引导（路线图）可见');
-    ok(await evaluate(`/\\b(81|8\\d|7\\d|9\\d)\\s*\\/\\s*100/.test(document.body.innerText)`), 'readiness 评分显示');
+    ok(await evaluate(`document.body.innerText.includes('培训技术动作卡') && document.body.innerText.includes('摸打结堵')`), '培训技术动作卡展示（含摸打结堵口径）');
+    ok(await evaluate(`document.body.innerText.includes('模考计划') && document.body.innerText.includes('模辩')`), '模考计划（3 轮模辩 + 规则）展示');
+    ok(await evaluate(`document.body.innerText.includes('5 个维度加权') || document.body.innerText.includes('辩位演练')`), '五维评分（含辩位演练）展示');
+    ok(await evaluate(`/\\b\\d{1,3}\\s*\\/\\s*100/.test(document.body.innerText)`), 'readiness 评分显示');
 
     await clickText('button', '论点提纲');
     await waitText('论点树', 15000);
     await waitText('提升效率与新增机会', 15000);
-    await sleep(400);
+    await waitFor(`document.body.innerText.includes('逻辑链自检') && document.body.innerText.includes('判准防御')`, '提纲新块渲染', 15000);
+    await sleep(500);
     await screenshot('02-prep-outline.png');
     ok(await evaluate(`document.body.innerText.includes('判准') && document.body.innerText.includes('预判')`), '论点提纲展示判准/论点树/预判/质询');
+    ok(await evaluate(`document.body.innerText.includes('逻辑链自检') && document.body.innerText.includes('充分性') && document.body.innerText.includes('必要性') && document.body.innerText.includes('清晰性')`), '论点卡展示逻辑链自检三格（充分性/必要性/清晰性）');
+    ok(await evaluate(`document.body.innerText.includes('判准防御') && document.body.innerText.includes('预判对方判准')`), '判准区展示判准防御与对方判准');
+    ok(await evaluate(`document.body.innerText.includes('数据对冲') && document.body.innerText.includes('锚点') && document.body.innerText.includes('拉回')`), '预判含数据对冲，质询含锚点与拉回话术');
+    ok(await evaluate(`document.querySelectorAll('.prep-stage').length >= 4 && ['摸','打','结','堵'].every(s => document.body.innerText.includes(s))`), '质询按摸/打/结/堵阶段标注');
+    ok(await evaluate(`document.body.innerText.includes('底线口供') && document.body.innerText.includes('可让步项') && document.body.innerText.includes('辩位分工') && document.body.innerText.includes('模考计划')`), '底线让步/辩位分工/模考计划区块展示');
     ok(await evaluate(`document.body.innerText.includes('导出') || [...document.querySelectorAll('button')].some(b => b.textContent.includes('导出'))`), '提纲导出按钮存在');
+    // 额外截图：逻辑链自检、摸打结堵质询、底线/分工/模考
+    await evaluate(`document.querySelector('.prep-arg-card .prep-logic-chain-wrap')?.scrollIntoView({ block: 'center' })`);
+    await sleep(300);
+    await screenshot('02b-prep-outline-logic.png');
+    await evaluate(`document.querySelector('.prep-cross-list')?.scrollIntoView({ block: 'start' })`);
+    await sleep(300);
+    await screenshot('02c-prep-outline-cross.png');
+    await evaluate(`document.querySelector('.prep-redcon-grid')?.scrollIntoView({ block: 'start' })`);
+    await sleep(300);
+    await screenshot('02d-prep-outline-redcon.png');
+    await evaluate(`document.querySelector('.prep-pos-grid')?.scrollIntoView({ block: 'start' })`);
+    await sleep(300);
+    await screenshot('02e-prep-outline-plan.png');
 
     await clickText('button', '证据检索');
     await waitText('证据需求', 15000);
     await waitFor(`document.body.innerText.includes('一键检索')`, '检索建议加载');
+    await waitFor(`document.querySelectorAll('.prep-qkind').length >= 3`, '检索词 kind 标签渲染', 15000);
     await sleep(400);
     await screenshot('03-prep-evidence.png');
     ok(await evaluate(`document.body.innerText.includes('来源优先级') && document.body.innerText.includes('核验提示')`), '证据检索建议含来源优先级/核验提示/检索词');
+    ok(await evaluate(`['正查','反查','口径核实'].every(k => document.body.innerText.includes(k))`), '检索词按正查/反查/口径核实分类展示');
 
     await clickText('button', '共享资料');
     await waitText('中国人工智能发展报告 2025', 15000);
@@ -347,7 +373,14 @@ async function main() {
     await screenshot('05-prep-validation.png');
     ok(await evaluate(`!document.body.innerText.includes('无权限')`), '验证报告无权限错误');
     ok(await evaluate(`document.body.innerText.includes('备赛引用占比') || document.body.innerText.includes('备赛资料引用占比')`), '验证报告展示指标（含备赛引用占比）');
+    ok(await evaluate(`document.body.innerText.includes('机制举证') && document.querySelectorAll('.prep-metric').length === 8`), '验证报告展示 8 项指标（含机制举证覆盖）');
     ok(await evaluate(`document.body.innerText.includes('综合得分') && document.querySelector('.prep-val-history')?.innerText.match(/\\d/)`), '验证报告显示综合得分并写入历史报告');
+    await evaluate(`document.querySelector('.prep-metric-grid')?.scrollIntoView({ block: 'start' })`);
+    await sleep(300);
+    await screenshot('05b-prep-validation-metrics.png');
+    await evaluate(`document.querySelector('.prep-bd-list')?.scrollIntoView({ block: 'start' })`);
+    await sleep(300);
+    await screenshot('05c-prep-validation-breakdown.png');
 
     // ---------- 2. 观战大厅（分享链接） ----------
     console.log('\n== B. 观战大厅（分享链接 /?room=）==');

@@ -22,7 +22,13 @@
  *    - 对方发言：side='affirmative' 时取 negative 发言；'negative' 时取 affirmative；'both' 时取全部发言。
  *    - 命中判定同 6)：关键词取自预判论点的 title + evidence（不含我方 response，避免自我命中）；
  *      取首个命中发言的轮次、发言人与前 60 字片段。
- * 8) composite = 100 × Σ(metric × weight)，readiness 先按 /100 折算，其余指标为 0–1 比例；保留 1 位小数。
+ * 8) mechanismCoverage（机制举证覆盖，2026-12 校准新增）= 机制举证命中的论点数 / 论点数；无论点记 0。
+ *    - 对每个论点取 mechanism 文本 extractKeywords；在我方发言中命中 ≥2 个不同关键词即 mechanismMatched=true
+ *      （复用 matchSpeech，fragments 传空数组；不使用 title 片段兜底）；mechanism 为空 → false。
+ *    - 只判断机制关键词是否说出，不判断机制逻辑是否正确；评委述票口径见 docs/training-validation.md。
+ * 9) composite = 100 × Σ(metric × weight)，readiness 先按 /100 折算，其余指标为 0–1 比例；保留 1 位小数。
+ *    权重（和=1）：readiness 0.20、evidenceCoverage 0.15、searchedSuggestionRate 0.10、prepCitationShare 0.20、
+ *    citationValidity 0.15、argumentCoverage 0.05、mechanismCoverage 0.05、opponentHitRate 0.10。
  *    （composite 用未舍入的原始比例计算，展示用比例保留 3 位小数，可能有 ±0.1 的展示误差。）
  */
 const {
@@ -46,7 +52,8 @@ const WEIGHTS = {
   searchedSuggestionRate: 0.10,
   prepCitationShare: 0.20,
   citationValidity: 0.15,
-  argumentCoverage: 0.10,
+  argumentCoverage: 0.05,
+  mechanismCoverage: 0.05,
   opponentHitRate: 0.10,
 };
 
@@ -57,6 +64,7 @@ const DIMENSION_LABELS = {
   prepCitationShare: '备赛资料引用占比',
   citationValidity: '引用有效率',
   argumentCoverage: '论点覆盖',
+  mechanismCoverage: '机制举证覆盖',
   opponentHitRate: '攻防预判命中率',
 };
 const DIMENSION_ORDER = [
@@ -66,6 +74,7 @@ const DIMENSION_ORDER = [
   'prepCitationShare',
   'citationValidity',
   'argumentCoverage',
+  'mechanismCoverage',
   'opponentHitRate',
 ];
 
@@ -307,6 +316,7 @@ function buildValidationReport(rawRoom, debate) {
   // ---------- 3) 论点覆盖（启发式） ----------
   const argumentsBreakdown = [];
   let argumentsMatched = 0;
+  let mechanismMatched = 0;
   for (const arg of args) {
     const linked = materials.filter(m => m.argumentId === arg.id);
     const keywords = extractKeywords(`${arg.title} ${arg.claim}`);
@@ -329,10 +339,26 @@ function buildValidationReport(rawRoom, debate) {
     }
     const matchedInDebate = evidenceCited || keywordMatched;
     if (matchedInDebate) argumentsMatched++;
+
+    // 机制举证覆盖：论点 mechanism 关键词在我方发言中命中 ≥2 个不同关键词（fragments 传空数组）
+    let mechanismMatchedHere = false;
+    const mechanismKeywords = extractKeywords(arg.mechanism);
+    if (mechanismKeywords.size > 0) {
+      for (const s of ourSpeeches) {
+        const res = matchSpeech(s, mechanismKeywords, []);
+        if (res.hit) {
+          mechanismMatchedHere = true;
+          break;
+        }
+      }
+    }
+    if (mechanismMatchedHere) mechanismMatched++;
+
     argumentsBreakdown.push({
       id: arg.id,
       title: arg.title,
       matchedInDebate,
+      mechanismMatched: mechanismMatchedHere,
       evidenceCited,
       linkedMaterialCount: linked.length,
       matchedRound: firstHit ? firstHit.round : null,
@@ -410,6 +436,7 @@ function buildValidationReport(rawRoom, debate) {
   const citationValidityRaw = validCount + invalidCount > 0 ? validCount / (validCount + invalidCount) : 0;
   const prepCitationShareRaw = validCount > 0 ? traceableCount / validCount : 0;
   const argumentCoverageRaw = args.length > 0 ? argumentsMatched / args.length : 0;
+  const mechanismCoverageRaw = args.length > 0 ? mechanismMatched / args.length : 0;
   const opponentHitRateRaw = opposing.length > 0 ? opponentHits / opposing.length : 0;
 
   const rawMetrics = {
@@ -419,6 +446,7 @@ function buildValidationReport(rawRoom, debate) {
     prepCitationShare: prepCitationShareRaw,
     citationValidity: citationValidityRaw,
     argumentCoverage: argumentCoverageRaw,
+    mechanismCoverage: mechanismCoverageRaw,
     opponentHitRate: opponentHitRateRaw,
   };
 
@@ -436,6 +464,7 @@ function buildValidationReport(rawRoom, debate) {
     prepCitationShare: round3(prepCitationShareRaw),
     citationValidity: round3(citationValidityRaw),
     argumentCoverage: round3(argumentCoverageRaw),
+    mechanismCoverage: round3(mechanismCoverageRaw),
     opponentHitRate: round3(opponentHitRateRaw),
     composite,
   };
@@ -444,6 +473,7 @@ function buildValidationReport(rawRoom, debate) {
     speeches: history.length,
     arguments: args.length,
     argumentsMatched,
+    mechanismMatched,
     needs: needCount,
     needsCovered,
     suggestions: suggestions.length,
@@ -464,14 +494,16 @@ function buildValidationReport(rawRoom, debate) {
 
   // ---------- 7) 口径说明 ----------
   const notes = [
-    '备赛就绪度（readiness）复用智能引导得分（0–100）：按辩题设定 0.15、论证框架 0.30、资料证据 0.30、攻防准备 0.25 加权。',
+    '备赛就绪度（readiness）复用智能引导得分（0–100）：按 5 个维度加权——辩题设定 0.10、拆题立论 0.30、资料证据 0.20、攻防质询 0.25、辩位演练 0.15。',
     '证据覆盖率 = 已覆盖证据需求数 / 证据需求总数；无证据需求时，有共享资料记 1，否则记 0。',
     '检索执行率 = 状态为「已检索」的检索建议数 / 检索建议总数；无检索建议记 0。',
     '引用有效率 = 有效引用数 /（有效引用数 + 无效引用数）；无引用记 0。有效引用取 history[].citations，无效引用取 history[].invalidCitations（每个元素计 1 处）。',
     '备赛资料引用占比 = 可追溯引用数 / 有效引用数；无有效引用记 0。可追溯 = 引用 URL 与共享资料 URL 规范化后相等，或标题归一化后相等/互相包含（短标题需 ≥4 个归一化字符才按包含匹配）。',
     '论点覆盖 = 被覆盖论点数 / 论点数：论点关联材料（material.argumentId）被引用，或我方发言命中论点 title/claim 的关键词（中文 2 字切分去停用 bigram、英文按词；命中 ≥2 个不同关键词，或命中 title 连续 4 个汉字片段）。',
+    '机制举证覆盖 = 机制举证命中论点数 / 论点数：对每个论点取 mechanism 文本关键词（中文 2 字切分去停用 bigram、英文按词），在我方发言中命中 ≥2 个不同关键词即算命中（不用 title 片段兜底）；mechanism 为空记未命中；无论点记 0。只判断机制关键词是否说出，不判断机制逻辑是否正确。',
     '攻防预判命中率 = 命中预判论点的数量 / 预判对方论点总数：对方发言命中预判论点 title/evidence 的关键词（规则同上，不含我方 response 以免自我命中）；取首个命中发言的轮次/发言人与前 60 字片段；无预判记 0。',
-    '综合得分 composite = 100 × Σ(指标 × 权重)，readiness 按 /100 折算、其余指标为 0–1 比例；权重合计 1：readiness 0.20、证据覆盖率 0.15、检索执行率 0.10、备赛资料引用占比 0.20、引用有效率 0.15、论点覆盖 0.10、攻防预判命中率 0.10。composite 用未舍入比例计算后保留 1 位小数，展示比例保留 3 位小数。',
+    '综合得分 composite = 100 × Σ(指标 × 权重)，readiness 按 /100 折算、其余指标为 0–1 比例；权重合计 1：readiness 0.20、证据覆盖率 0.15、检索执行率 0.10、备赛资料引用占比 0.20、引用有效率 0.15、论点覆盖 0.05、机制举证覆盖 0.05、攻防预判命中率 0.10。composite 用未舍入比例计算后保留 1 位小数，展示比例保留 3 位小数。',
+    '评委述票口径提示：评委更看重机制层举证（「不认没有经过机理层面举证的论断」），其次是判准合题性、数据实证与对冲、交锋回应与战场、技术动作与价值态度一致性；自动指标只是备赛→实战的体检，需结合人工 rubric 复盘。',
   ];
   if (roomSide === 'both') {
     notes.push('房间为双持方：双方发言均计作「我方」用于论点覆盖，也均计作「对方」用于攻防预判命中。');
@@ -481,7 +513,7 @@ function buildValidationReport(rawRoom, debate) {
   if (needCount === 0) notes.push('尚未拆解证据需求：证据覆盖率在有共享资料时记 1，否则记 0；证据需求覆盖明细为空。');
   if (suggestions.length === 0) notes.push('尚未生成检索建议：检索执行率按 0 计。');
   if (opposing.length === 0) notes.push('尚未预判对方论点：攻防预判命中率按 0 计。');
-  if (args.length === 0) notes.push('尚未生成论点提纲：论点覆盖按 0 计。');
+  if (args.length === 0) notes.push('尚未生成论点提纲：论点覆盖与机制举证覆盖均按 0 计。');
   if (history.length === 0) notes.push('本场无发言记录（history 为空）：引用与命中类指标按 0 计，报告主要反映备赛准备度。');
   notes.push('说明：验证报告是「备赛 → 实战」的自动体检，不是裁判评分；自动启发式指标建议结合教练/评委 rubric 人工复盘（见 docs/training-validation.md）。');
 
@@ -522,6 +554,15 @@ function buildValidationReport(rawRoom, debate) {
     const untraceable = validCount - traceableCount;
     improvement.push(
       `备赛衔接：备赛资料引用占比 ${pct(prepCitationShareRaw)}（${untraceable}/${validCount} 条有效引用无法追溯到本房间共享资料）。建议把关键证据沉淀到共享资料，开赛时「用备赛资料开赛」带入资料库。`,
+    );
+  }
+
+  // 机制举证：论点覆盖 ≠ 机制讲清；评委明确表示不认没有机理层面举证的论断
+  // （放在论点执行之前：机制层举证是评委述票重点关注项，缺口时优先出现在改进建议中）
+  if (args.length > 0 && mechanismMatched < args.length) {
+    const unmechanized = argumentsBreakdown.filter(a => !a.mechanismMatched).map(a => `「${a.title.length > 30 ? `${a.title.slice(0, 30)}…` : a.title}」`);
+    improvement.push(
+      `机制举证：论点覆盖 ${argumentsMatched}/${args.length} 但机制展开命中 ${mechanismMatched}/${args.length}；评委明确表示不认没有机理层面举证的论断，建议发言时讲清因果链并用证据落点（${unmechanized.slice(0, 2).join('、')}${unmechanized.length > 2 ? ' 等' : ''}机制未说清）。`,
     );
   }
 

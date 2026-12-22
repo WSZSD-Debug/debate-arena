@@ -62,16 +62,21 @@
 4. **共享备赛资料（房间/队伍维度）**：邀请码加入；共享资料池（作者、来源链接、标签、类型、核实状态、点赞、评论、关联论点和证据需求、置顶）；按 URL 去重；「用备赛资料开赛」一键带入竞技场。
 5. **培训验证**：读取一场竞技场辩论，按 [`training-validation.md`](./training-validation.md) 的指标生成报告，附口径、明细与改进建议。
 
-### 4.2 数据与持久化
-- `PrepRoom`：房间/队伍；`members`（成员与角色）；`materials`（共享资料）；`dossier`（定义/判准/战场/论点树/预判/质询/证据建议）；`validationReports`。
+### 4.2 数据与持久化（v2 培训校准）
+- `PrepRoom`：房间/队伍；`members`；`materials`（共享资料）；`dossier`；`validationReports`。
+- `dossier`（v2）：`definitions`、`criterion { main, alternatives, defense, opponentCriterion }`、`battlefields`、`arguments[] { id,title,claim,mechanism,logicChain{sufficiency,necessity,clarity},evidenceNeeds[],priority }`、`opposingArguments[] { …,counterData,response,priority }`、`crossExamination[] { id,stage(摸/打/结/堵),question,anchor,expectedAnswer,followUp,pullBack,target }`、`redLines[] { statement,why,pushBack }`、`concessions[] { item,exchangeFor,script }`、`positionPlan[] { position,focus,actions[],pitfalls[] }`、`mootPlan { rounds[{name,goal,tasks,checkpoints}], rules[] }`、`evidenceSuggestions[] { queries[{query,purpose,kind(support/counter/verify)}],sourcePriority,counterSearch,verificationTips,status,materialIds }`。旧房间缺新字段时在加载/序列化时补默认值（`withCompatDossier`），不破坏旧数据。
+- `guide`（v2）：5 维（`setup 0.10 / framework 0.30 / research 0.20 / clash 0.25 / drill 0.15`）、8 步（`setup, outline, suggestions, research, clash, drill, share, validate`）、`trainingCards`（一/二/三/四辩/自由辩技术动作卡）、`drillPlan`（3 轮模考 + 规则）；`researchPlan` 5 阶段按培训顺序。
+- `validation`（v2）：8 指标（新增 `mechanismCoverage` 机制举证覆盖；`argumentCoverage` 权重 5%、`mechanismCoverage` 5%）、`composite` 新权重。
 - 默认落盘 `backend/data/prep-state.json`（`PREP_DATA_FILE` 可覆盖；已 gitignore）；写文件用同步原子写/临时文件替换；测试注入临时文件或内存模式，不污染真实数据。
 - 序列化派生：`evidenceNeeds[].covered/materialIds`、`stats`、报告等由房间状态实时计算。
-- 无模型 Key 时：引导、共享资料、导出、验证可用；提纲/检索建议需要模型（离线演示走 `npm run dev:mock` 假模型）。
+- 无模型 Key 时：引导（含技术动作卡/模考计划）、共享资料、导出、验证可用；提纲/检索建议需要模型（离线演示走 `npm run dev:mock` 假模型）。
 
-### 4.3 模型提示词原则
-- 严格 JSON、字段固定、后端再做规范化（ID/默认值/长度上限）；失败保留旧提纲并返回 502。
-- 禁止编造具体数据/出处：提纲只写"需要什么证据"，检索建议只给 query 与核验方向；共享资料必须带来源链接与核实状态。
-- 输入控制：共享资料只取标题+摘要+URL（总长受限），避免 token 膨胀；已有判准/定义可作为增量参考。
+### 4.3 模型提示词原则（v2 培训口径）
+- 严格 JSON、字段固定、后端再做规范化（ID/默认值/长度上限、旧 ID 复用）；失败保留旧提纲并返回 502；`max_tokens` 4000。
+- 禁止编造具体数据/出处：提纲只写"需要什么证据"，检索建议给具体 query（含年份/机构/指标/地域）+ 核验方向；共享资料必须带来源链接与核实状态。
+- 提纲必含：判准防御/对方判准、论点逻辑链三要求（充分/必要/清晰）、预判数据对冲、摸打结堵质询（阶段/锚点/拉回话术/对象）、底线口供与让步、辩位分工、模考计划。
+- 检索建议每条需求含三类 query：`support` 正查 2–3、`counter` 反查/数据对冲 1、`verify` 口径核实 1。
+- 输入控制：共享资料只取标题+摘要+URL（总长受限），避免 token 膨胀；已有判准/定义/逻辑链/质询/底线可作为增量参考。
 
 ## 5. 目录
 
@@ -80,20 +85,22 @@ backend/src/
   realtime/roomHub.js       房间状态/SSE/互动/快照
   routes/rooms.js           房间公开 API、SSE、聊天/应援/投票/主持控制
   routes/debate.js          创建房间、旧 SSE + 广播、控制复用
-  prep/service.js           备赛领域服务（房间/资料/Dossier/引导/验证）
-  prep/guide.js             readiness 与引导生成
-  prep/prompts.js           outline / evidence-suggestions 提示词与规范化
-  prep/validation.js        验证指标计算
-  prep/store.js             JSON 持久化
+  prep/service.js           备赛领域服务（房间/资料/Dossier 规范化/引导/验证/持久化）
+  prep/guide.js             5 维 readiness、8 步引导、培训技术动作卡、模考计划、资料路线图
+  prep/prompts.js           outline / evidence-suggestions 提示词与规范化（培训口径）
+  prep/validation.js        8 项验证指标（含 mechanismCoverage）与改进建议
+  prep/export.js            备赛 Markdown 导出（含判准防御/逻辑链/摸打结堵/底线/分工/模考）
+  prep/serialize.js         房间数据形状与兼容补齐（withCompatDossier）
   routes/prep.js            /api/prep/*
 backend/test/               realtime.test.js / prep.test.js / 原有测试
-backend/scripts/dev-mock.js 假模型（含备赛分支）+ 假搜索 + 后端
+backend/scripts/dev-mock.js 假模型（含备赛分支，培训口径演示数据）+ 假搜索 + 后端
 frontend/src/
   arena/ArenaRoom.jsx, ArenaHall.jsx, arena.css
-  prep/PrepWorkbench.jsx, prepApi.js, prep.css
+  prep/PrepWorkbench.jsx, PrepGuide.jsx, PrepOutline.jsx, PrepEvidence.jsx, PrepValidation.jsx,
+       PrepCalibBlocks.jsx（技术动作卡/模考/逻辑链/质询阶段）, prepApi.js, prep.css
   services/api.js           竞技场 API 封装
   App.jsx                   壳/集成/桥接
-docs/                       架构、培训验证、会议元数据、开发契约
+docs/                       架构、培训验证、会议元数据+逐字稿摘要、校准规格、开发契约、截图
 ```
 
 ## 6. 运行与演示
@@ -107,8 +114,8 @@ cd frontend && npm.cmd install && npm.cmd run dev
 
 - 页面顶部模型选「自定义」，Base URL / Model ID 留空，API Key 随便填 → 请求走假模型（演示模式）。
 - 真实运行：`backend/.env` 配置模型与搜索 Key（见 `.env.example`），顶部填模型/Key，`npm start`。
-- 测试：`cd backend && npm.cmd test`（49 个）；`node scripts/e2e-smoke.js`（后端全链路，59 项断言）；`node scripts/ui-smoke.js`（headless Edge 集成 UI，26 项断言，产出 `docs/screenshots/`）；构建：`cd frontend && npm.cmd run build`。
-- 演示路径：备赛工作台（创建房间 → 智能引导 → 生成提纲 → 生成检索建议 → 一键检索/添加共享资料 → 用备赛资料开赛）→ 竞技场（主持控制/发言实时广播）→ 另开浏览器标签用房间码/观战链接加入 → 聊天/应援/投票 → 回备赛工作台生成验证报告。
+- 测试：`cd backend && npm.cmd test`（53 个）；`node scripts/e2e-smoke.js`（后端全链路，80 项断言）；`node scripts/ui-smoke.js`（headless Edge 集成 UI，36 项断言，产出 `docs/screenshots/`）；构建：`cd frontend && npm.cmd run build`。
+- 演示路径：备赛工作台（创建房间 → 智能引导看 5 维/技术动作卡/模考计划 → 生成提纲（判准防御/逻辑链/摸打结堵/底线让步/分工/模考）→ 生成检索建议（正查/反查/口径核实）→ 一键检索/添加共享资料 → 用备赛资料开赛）→ 竞技场（主持控制/发言实时广播）→ 另开浏览器标签用房间码/观战链接加入 → 聊天/应援/投票 → 回备赛工作台生成验证报告（8 指标含机制举证覆盖）。
 - 分享链接形如 `http://localhost:5173/?room=<房间码>`；刷新后本机会话会自动恢复（主持保留控制权，观众恢复观看身份）。
 
 ## 7. 已知局限
@@ -116,6 +123,7 @@ cd frontend && npm.cmd install && npm.cmd run dev
 - 房间/事件在内存，进程重启丢失；无录像回放/归档。
 - 无真实账号/权限；邀请码与 hostToken 是演示级安全。
 - 备赛模型质量取决于所配模型；离线 mock 仅用于流程演示。
-- 验证指标是关键词/来源匹配的启发式，非语义判定；需结合人工 rubric（见 training-validation §5）。
-- 腾讯会议录像正文不可读取，培训思路为结构级对齐（见 meeting-training-notes）。
+- 验证指标是关键词/来源匹配的启发式，非语义判定（`mechanismCoverage` 只判机制关键词是否说出、不判机制是否正确）；需结合人工 rubric（见 training-validation §5）。
+- 培训材料基于六场语音转写逐字稿（含转写噪点与未录制段），按语义提炼；讲义/修订版到位后需再校准（见 meeting-training-notes）。
 - 实时延迟/观看时长未做系统埋点；聊天无持久化（仅当前房间最近 100 条）。
+- 模考计划为清单/检查点，不含自动计时与录音复盘（可在后续迭代加模考记录）。

@@ -5,11 +5,11 @@
 在此基础上，本版本加入两块能力：
 
 1. **实时对战与观战**：房间码 + 分享链接、SSE 实时直播、快照重连、主持控制、观众聊天/应援/投票、观战大厅。
-2. **辅助辩手备赛（独立模块）**：智能引导、自动生成论点提纲、证据检索建议、房间/队伍维度共享资料、培训验证报告。备赛模块与竞技场解耦，互不干扰；通过「用备赛资料开赛」和「培训验证」两条显式单向链路衔接。
+2. **辅助辩手备赛（独立模块，v2 按六场培训逐字稿校准）**：5 维智能引导（含培训技术动作卡与模考计划）、自动生成论点提纲（判准防御/逻辑链/数据对冲/摸打结堵/底线让步/辩位分工/模考）、证据检索建议（正查/反查/口径核实）、房间/队伍维度共享资料、8 指标培训验证报告。备赛模块与竞技场解耦，互不干扰；通过「用备赛资料开赛」和「培训验证」两条显式单向链路衔接。
 
 技术栈：Node.js · Express · React · Vite · OpenAI 兼容 API（默认 DeepSeek）· SSE
 
-> 文档：架构与解耦见 [`docs/architecture.md`](docs/architecture.md)；培训思路 → 能力 → 验证指标/评估方式见 [`docs/training-validation.md`](docs/training-validation.md)；队内培训录像元数据与边界见 [`docs/meeting-training-notes.md`](docs/meeting-training-notes.md)。
+> 文档：架构与解耦见 [`docs/architecture.md`](docs/architecture.md)；培训思路 → 能力 → 验证指标/评估方式（v2）见 [`docs/training-validation.md`](docs/training-validation.md)；六场逐字稿要点见 [`docs/training-transcript-digest.md`](docs/training-transcript-digest.md)；校准规格见 [`docs/calibration-spec.md`](docs/calibration-spec.md)；会议录像/逐字稿来源见 [`docs/meeting-training-notes.md`](docs/meeting-training-notes.md)。
 
 ## 界面预览
 
@@ -38,12 +38,14 @@
 - **交互与韧性**：对战头图、轮次进度、当前发言方高亮、实时气泡（打字光标/已生成字数/工具步骤）、自动滚动与「回到最新」、移动端单列布局、断线提示与自动重连。
 - 旧接口 `POST /api/debate/:id/next-round`、`/run-all` 的 SSE 输出保持兼容，并同时广播给房间订阅者。
 
-### 备赛工作台（独立模块）
-- **智能引导**：确定性诊断（不依赖模型），按「辩题设定 / 论证框架 / 资料证据 / 攻防准备」四维评分给出 readiness 与等级、步骤清单、智能下一步、针对缺失项的引导问题，以及区分价值辩/政策辩的「资料收集路线图」。
-- **论点提纲自动生成**：模型按价值辩（判准→论点树→机制→证据需求→攻防/质询）或政策辩（需根解损）生成结构化提纲；可重新生成，旧值在失败时保留，支持 Markdown 导出。
-- **证据检索建议**：按证据需求生成具体检索词、来源优先级（官方统计 > 权威机构报告 > 学术论文 > 主流媒体 > 名人言论）、反面检索与核验提示；可一键调用后端搜索（博查 / Tavily）把结果写入共享资料并自动关联论点/需求/建议；未配置搜索时保留建议并提示手动添加。
+### 备赛工作台（独立模块，按六场队内培训逐字稿校准 v2）
+> 培训口径来自队内六场逐字稿（第一次集训 2–5、实战赛「薄暮流云 VS 长堤驳浪」）。要点摘要见 [`docs/training-transcript-digest.md`](docs/training-transcript-digest.md)，校准规格见 [`docs/calibration-spec.md`](docs/calibration-spec.md)。
+- **智能引导（5 维 · 8 步）**：确定性诊断（不依赖模型），按「辩题设定 10% / 拆题立论 30% / 资料证据 20% / 攻防质询 25% / 辩位演练 15%」评分给出 readiness 与等级、8 步流程（设定→提纲→检索建议→检索覆盖→攻防质询→辩位演练→共享→验证）、智能下一步、针对缺失项的引导问题，以及按培训顺序（拆题定标→找一手资料→数据对冲与反面检索→攻防设计与底线→辩位分工与模考）的「资料收集路线图」。
+- **培训技术动作卡 & 模考计划**：按逐字稿展示 5 类辩位卡——一辩「定义 + 判标 + 陈词」、二辩「质询 / 阐释 / 铺垫（攻击纰漏→摸底线→建共识→确认战场→留线索）」、三辩「摸打结堵」、四辩「打扫战场 + 逻辑总结 + 价值升华」、自由辩「弹药库 + 站起/让位规则」，每张含关键动作与常见坑；模考计划给 3 轮（定义判准共识 → 数据对冲与攻防预判 → 全真流程与计时）与规则（正赛前 ≥3 场、换对手/持方、记录问题回补、数据亲自核实）。
+- **论点提纲自动生成**：模型按培训口径输出——定义（取位/边界）、判准（主/备选 + **判准防御** + **对方可能判准与拆法**）、战场、论点树（主张 + 机制 + **逻辑链自检：充分性/必要性/清晰性** + 证据需求）、预判对方（可能论据 + **数据对冲/口径拆解 counterData** + 回应）、**摸打结堵质询**（stage + 锚点 anchor + 预期回答/追问 + 拉回话术 pullBack + 建议盘问对象 target）、**底线口供 redLines** 与 **可让步项 concessions**、**辩位分工 positionPlan**、**模考计划 mootPlan**；价值辩/政策辩（需根解损）分叉；可重新生成，失败保留旧值；支持 Markdown 导出（含以上所有小节）。
+- **证据检索建议（正查 / 反查 / 口径核实）**：按证据需求生成三类检索词——`support` 正查、`counter` 反查/数据对冲/反例、`verify` 口径核实（一手来源/年份/样本/指标）——并给出具体 query（含年份/机构/指标/地域）、来源优先级（官方统计 > 权威机构报告 > 学术论文 > 主流媒体 > 名人言论）、反面检索与核验提示；可一键调用后端搜索（博查 / Tavily）把结果写入共享资料并自动关联论点/需求/建议；未配置搜索时保留建议并提示手动添加；强调**数据须亲自核实，AI 不编数据**。
 - **共享备赛资料（房间/队伍维度）**：邀请码加入同一备赛房间；共享资料池支持作者、来源链接、类型、标签、核实状态、点赞、评论、置顶、关联论点与证据需求；同 URL 去重；成员可共同维护。
-- **培训验证**：选择一场竞技场辩论，自动生成「培训落地」报告：readiness、证据需求覆盖率、检索建议执行率、备赛资料引用占比、引用有效率、论点覆盖率、攻防预判命中率与综合落地分（composite），附明细、口径说明与改进建议；历史报告留存。
+- **培训验证（8 项指标）**：选择一场竞技场辩论，自动生成「培训落地」报告：readiness（5 维）、证据需求覆盖率、检索建议执行率、备赛资料引用占比、引用有效率、论点覆盖率、**机制举证覆盖率（mechanismCoverage，新增）**、攻防预判命中率与综合落地分（composite，权重 20/15/10/20/15/5/5/10）；附论点/需求/对方命中明细、口径说明与改进建议；历史报告留存；备注评委述票口径与人工 rubric。
 - **一键开赛**：把共享资料作为普通材料带入竞技场（`origin: 'prep'`），不改变竞技场逻辑；备赛模块全程不参与实时对战。
 
 ### 原有核心能力（保留）
@@ -61,7 +63,7 @@ backend/src
   realtime/roomHub.js      房间状态 / SSE 广播 / 快照 / 聊天 / 应援 / 投票 / 主持控制
   routes/rooms.js          房间公开 API、SSE、互动、控制
   routes/debate.js         创建（返回房间码）、旧 SSE 兼容 + 广播、DELETE 清理
-  prep/                    备赛模块：房间/共享资料/引导/提纲/检索建议/验证/导出/持久化
+  prep/                    备赛模块：房间/共享资料/引导（5 维+技术动作卡+模考计划）/提纲/检索建议/验证（8 指标）/导出/持久化
   routes/prep.js           /api/prep/*
   agent/ runAgent.js       工具调用循环（流式 tool_calls 拼接、错误回传、步数上限）
   agent/tools.js           search_library / web_search 工具定义与执行
@@ -73,12 +75,12 @@ backend/test               node:test 测试（假模型；realtime.test.js / pre
 backend/scripts/dev-mock.js  离线演示：假模型 + 假搜索 + 后端
 frontend/src
   arena/                   ArenaRoom / ArenaHall / 组件与样式（实时观战）
-  prep/                    PrepWorkbench 及子组件、prepApi（备赛工作台）
+  prep/                    PrepWorkbench 及子组件（PrepCalibBlocks：技术动作卡/模考/逻辑链/质询阶段）、prepApi
   services/api.js          竞技场 API 封装
   App.jsx                  导航、会话/分享链接、备赛→开赛桥接
 scripts/e2e-smoke.js        后端全链路冒烟（备赛 → 竞技场 SSE → 验证）
 scripts/ui-smoke.js         集成 UI 冒烟（headless Edge + CDP；同时产出 docs/screenshots）
-docs/                       架构、培训验证、会议元数据、开发契约、界面截图
+docs/                       架构、培训验证、会议元数据+逐字稿摘要、校准规格、开发契约、界面截图
 ```
 
 ## 运行
@@ -100,9 +102,9 @@ cd frontend && npm run dev         # http://localhost:5173
 页面顶部模型选「自定义」，Base URL 和 Model ID 留空，API Key 随便填，请求就会走假模型。
 
 演示路径：
-1. 打开「备赛工作台」→ 创建备赛房间（可再开一个窗口用邀请码加入队友）→ 看智能引导 → 生成论点提纲 → 生成证据检索建议 → 一键检索/添加共享资料；
+1. 打开「备赛工作台」→ 创建备赛房间（可再开一个窗口用邀请码加入队友）→ 看智能引导（5 维评分 / 8 步 / 培训技术动作卡 / 模考计划 / 资料路线图）→ 生成论点提纲（判准防御、逻辑链自检、数据对冲、摸打结堵质询、底线让步、辩位分工、模考计划）→ 生成证据检索建议（正查/反查/口径核实）→ 一键检索/添加共享资料；
 2. 点「用备赛资料开赛」进入竞技场房间 → 主持点「开始第一轮 / 自动运行全部」；另开标签页打开分享链接（`/?room=房间码`）或从「观战大厅」加入，体验实时发言、聊天、应援、投票；
-3. 回备赛工作台「培训验证」选择该场辩论生成报告（离线 mock 下备赛资料会作为 `[S1]` 被引用）。
+3. 回备赛工作台「培训验证」选择该场辩论生成报告（8 项指标含机制举证覆盖；离线 mock 下备赛资料会作为 `[S1]` 被引用）。
 
 **真实运行**：把 `backend/.env.example` 复制为 `backend/.env`，填入搜索 Key（[博查](https://open.bochaai.com) 或 Tavily），然后 `npm start`。大模型 Key 在页面顶部填写。不填搜索 Key 时辩手只用资料库，材料由模型直接生成并标记为"未验证"。
 
@@ -111,15 +113,15 @@ cd frontend && npm run dev         # http://localhost:5173
 ## 测试
 
 ```bash
-cd backend && npm test        # 49 个测试
-node scripts/e2e-smoke.js     # 需先启动 npm run dev:mock；59 项断言（备赛→开赛→SSE→验证闭环）
-node scripts/ui-smoke.js      # 需先启动 dev:mock + 前端 dev；headless Edge + CDP；26 项断言 + 截图
+cd backend && npm test        # 53 个测试
+node scripts/e2e-smoke.js     # 需先启动 npm run dev:mock；80 项断言（备赛→开赛→SSE→验证闭环）
+node scripts/ui-smoke.js      # 需先启动 dev:mock + 前端 dev；headless Edge + CDP；36 项断言 + 截图
 cd frontend && npm run build  # 生产构建
 ```
 
 测试覆盖：
 - 实时房间：创建/鉴权/SSE 快照与重连（含发言中途 live 恢复）、聊天/应援/投票、主持控制与冲突、出错恢复、旧 SSE 兼容、惰性建房、清理；
-- 备赛模块：房间/邀请码/权限、共享资料去重/核实/点赞/评论/删除、guide 精确评分、提纲生成与失败保留、检索建议、一键检索（注入假搜索）、验证指标精确断言、导出、持久化与损坏容错、mock 分支、解耦红线；
+- 备赛模块（v2 校准）：房间/邀请码/权限、共享资料去重/核实/点赞/评论/删除、5 维 guide 精确评分、8 步与培训新字段（逻辑链/数据对冲/摸打结堵/底线让步/辩位分工/模考）对 framework/clash/drill 的精确影响、提纲生成与失败保留、检索建议三类 query、一键检索（注入假搜索）、验证 8 指标精确断言（含 mechanismCoverage 与新权重）、导出新小节、旧数据兼容、持久化与损坏容错、mock 分支、解耦红线；
 - 原有：流式 tool_calls 拼接、工具结果回传、步数限制、容错、搜索次数上限、BM25、引用校验、研究 Agent 丢弃无来源材料、旧接口端到端。
 
 ## 已知局限
@@ -127,7 +129,8 @@ cd frontend && npm run build  # 生产构建
 - 竞技场房间与事件只在内存：重启后端会丢失；无录像回放/归档；重连靠 snapshot，不做历史事件回放。
 - 房间无账号体系：`hostToken` 与邀请码是演示级安全边界，不适合多租户公网部署。
 - 备赛模块为单机 JSON 持久化；成员身份是本地生成的轻量 ID，无真实登录。
-- 验证指标（备赛资料引用占比、论点覆盖、攻防预判命中）为关键词/来源匹配的启发式，需结合人工/评委 rubric；详见 [`docs/training-validation.md`](docs/training-validation.md)。
-- 腾讯会议培训录像正文不可读取，培训思路为结构级对齐（见 [`docs/meeting-training-notes.md`](docs/meeting-training-notes.md)）；拿到转写稿后可进一步校准引导问题与 rubric。
+- 验证指标（备赛资料引用占比、论点覆盖、机制举证覆盖、攻防预判命中）为关键词/来源匹配的启发式，需结合人工/评委 rubric；`mechanismCoverage` 只判机制关键词是否说出、不判机制正确；详见 [`docs/training-validation.md`](docs/training-validation.md)。
+- 培训材料基于六场语音转写逐字稿（含转写噪点与未录制段），按语义提炼；讲义/修订版到位后可再校准（见 [`docs/meeting-training-notes.md`](docs/meeting-training-notes.md)、[`docs/training-transcript-digest.md`](docs/training-transcript-digest.md)）。
 - 联网搜索只用引擎摘要，不抓网页全文；BM25 是词面匹配；引用校验只确认编号存在，不确认语义一致。
 - 实时延迟与观看时长未做系统埋点；聊天不持久化（仅当前房间最近 100 条）。
+- 模考计划为清单/检查点，不含自动计时与录音复盘。

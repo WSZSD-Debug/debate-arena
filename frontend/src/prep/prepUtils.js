@@ -49,12 +49,73 @@ export const LEVEL_TONE = {
   可上场: 'green',
 };
 
+/** 五维评分（setup / framework / research / clash / drill）：tone 按维度 key 映射，drill 用青色。 */
 export const DIMENSION_TONE = {
   setup: 'blue',
   framework: 'violet',
   research: 'teal',
   clash: 'amber',
+  drill: 'cyan',
 };
+
+/** 维度文案兜底：guide.dimensions 缺失/旧数据时用于权重说明等展示 */
+export const DIMENSION_LABEL_FALLBACK = {
+  setup: '辩题设定',
+  framework: '拆题立论',
+  research: '资料证据',
+  clash: '攻防质询',
+  drill: '辩位演练',
+};
+
+/** 五维默认权重（仅当 guide.meta.weights 缺失时的兜底；正常从 guide.meta.weights 读取） */
+export const DEFAULT_DIMENSION_WEIGHTS = {
+  setup: 0.1,
+  framework: 0.3,
+  research: 0.2,
+  clash: 0.25,
+  drill: 0.15,
+};
+
+/**
+ * 从 guide 中读取五维权重（guide.meta.weights 优先，缺失时用 guide.dimensions[].weight 或默认值）。
+ * 返回 [{ key, label, weight }]，weight 为 0–1 小数；无任何权重时返回 []。
+ */
+export function dimensionWeightsOf(guide) {
+  const dimensions = Array.isArray(guide?.dimensions) ? guide.dimensions : [];
+  const metaWeights = guide?.meta && typeof guide.meta.weights === 'object' ? guide.meta.weights : null;
+  const fromDims = new Map();
+  for (const dim of dimensions) {
+    if (!dim || !dim.key) continue;
+    const w = Number(dim.weight);
+    if (Number.isFinite(w)) fromDims.set(dim.key, w);
+  }
+  const keys = [];
+  const pushKey = (key) => {
+    if (key && !keys.includes(key)) keys.push(key);
+  };
+  if (metaWeights) Object.keys(metaWeights).forEach(pushKey);
+  fromDims.forEach((_, key) => pushKey(key));
+  if (keys.length === 0) return [];
+  return keys.map((key) => {
+    const dim = dimensions.find((d) => d && d.key === key);
+    const rawMeta = metaWeights ? Number(metaWeights[key]) : Number.NaN;
+    const rawDim = fromDims.has(key) ? fromDims.get(key) : Number.NaN;
+    const weight = Number.isFinite(rawMeta) ? rawMeta : Number.isFinite(rawDim) ? rawDim : DEFAULT_DIMENSION_WEIGHTS[key] ?? 0;
+    return {
+      key,
+      label: dim?.label || DIMENSION_LABEL_FALLBACK[key] || key,
+      weight,
+    };
+  });
+}
+
+/** 权重说明文本，如「5 个维度加权：辩题设定 10% · 拆题立论 30% · …」；无数据返回 '' */
+export function dimensionWeightsText(guide) {
+  const list = dimensionWeightsOf(guide);
+  if (list.length === 0) return '';
+  const parts = list.map((item) => `${item.label} ${Math.round(item.weight * 100)}%`);
+  return `${list.length} 个维度加权：${parts.join(' · ')}`;
+}
 
 /* ============================ 本地持久化（prep_*） ============================ */
 
@@ -272,6 +333,61 @@ export function sortMaterials(materials) {
   });
 }
 
+/* ============================ 培训校准：培训口径标签 ============================ */
+
+/** 逻辑链三要求展示定义（顺序固定：充分性 → 必要性 → 清晰性） */
+export const LOGIC_CHAIN_FIELDS = [
+  { key: 'sufficiency', label: '充分性', hint: '正着说通：前提为什么足以推出主张？' },
+  { key: 'necessity', label: '必要性', hint: '反着说通：没有它为什么就不成立／对方会怎么破？' },
+  { key: 'clarity', label: '清晰性', hint: '评委能一句话复述这个论点在证明什么？' },
+];
+
+/**
+ * 质询阶段（摸—打—结—堵）：徽标文案、简短解释与配色 tone。
+ * 后端 crossExamination[].stage ∈ '摸'|'打'|'结'|'堵'；缺失/非法 → 未分阶段。
+ */
+export const CROSS_STAGE_META = {
+  摸: { tone: 'blue', label: '摸', short: '摸', desc: '摸：用简单是非问题试探对方论点／前提／底线；不接就换点摸。' },
+  打: { tone: 'amber', label: '打', short: '打', desc: '打：追占比／数据／举证，把「有些／很多」追到多少、谁举证。' },
+  结: { tone: 'teal', label: '结', short: '结', desc: '结：当场一句话小结锚定对方承认了什么，质询小结再 Q 一遍。' },
+  堵: { tone: 'violet', label: '堵', short: '堵', desc: '堵：对方跑题／回避时用打断权拉回（先客气后严肃）。' },
+};
+
+/** 质询阶段归一化：仅允许 摸/打/结/堵，其余返回 ''（展示为「未分阶段」） */
+export function crossStageMeta(stage) {
+  const key = String(stage || '').trim();
+  if (Object.prototype.hasOwnProperty.call(CROSS_STAGE_META, key)) return { key, ...CROSS_STAGE_META[key] };
+  return { key: '', tone: 'muted', label: '未分阶段', short: '', desc: '' };
+}
+
+/**
+ * 检索词类型（kind）：support=正查、counter=反查/数据对冲、verify=口径核实。
+ * 后端非法/缺省统一视为 'support'。
+ */
+export const QUERY_KIND_META = {
+  support: { tone: 'teal', label: '正查', desc: '正面证据：证明我方论点／证据需求的直接来源。' },
+  counter: { tone: 'amber', label: '反查', desc: '数据对冲：对方可能引用的反数据、反例与口径拆解。' },
+  verify: { tone: 'blue', label: '口径核实', desc: '核实原始出处、发布时间、统计口径与一手来源。' },
+};
+
+/** 检索词 kind 归一化：未知/缺省 → support */
+export function queryKindMeta(kind) {
+  const key = String(kind || '').trim();
+  if (Object.prototype.hasOwnProperty.call(QUERY_KIND_META, key)) return { key, ...QUERY_KIND_META[key] };
+  return { key: 'support', ...QUERY_KIND_META.support };
+}
+
+/** 证据需求：该建议下三类检索词的数量（缺失容错） */
+export function queryKindCounts(queries) {
+  const list = Array.isArray(queries) ? queries : [];
+  const counts = { support: 0, counter: 0, verify: 0 };
+  for (const q of list) {
+    const key = queryKindMeta(q?.kind).key;
+    counts[key] += 1;
+  }
+  return counts;
+}
+
 /* ============================ 模型配置与引导问题跳转 ============================ */
 
 /** 顶部模型配置是否齐备。注意：即使缺失也不阻止请求（后端可能运行在 mock/演示模式）。 */
@@ -307,14 +423,22 @@ export function modelConfigHint(modelConfig) {
 }
 
 /**
- * 引导问题 → 最相关的标签页（后端 questions 未带 tab 字段，按语义做启发式映射）。
+ * 引导问题 → 最相关的标签页（后端 questions 未带 tab 字段，按 id 与语义做启发式映射）。
+ * 培训校准后新增的问题 id（q-definition / q-logic-chain / q-counter-data / q-redline / q-drill 等）
+ * 默认优先落到 outline；资料/检索类落到 evidence；队友/协作类落到 materials；其余留在 guide。
  * 返回 guide 表示留在总览追问即可。
  */
 export function questionTargetTab(question) {
-  const text = `${question?.id || ''} ${question?.question || ''} ${question?.why || ''}`;
-  if (/队友|成员|共享|协作|贡献|分工|邀请/.test(text)) return 'materials';
-  if (/证据|检索|来源|数据|案例|文献|统计|资料|核实|口径|覆盖率/.test(text)) return 'evidence';
-  if (/判准|定义|拆解|论点|机制|质询|预判|对方|攻防|反驳|回应|战场|框架|主张|论证/.test(text)) return 'outline';
+  const id = String(question?.id || '').trim().toLowerCase();
+  const text = `${id} ${question?.question || ''} ${question?.why || ''}`;
+  // 先按 id 兜底：协作/资料类 → materials；证据需求/缺口类 → evidence；培训口径问题 → outline
+  if (/^(q-)?(material|division|team|member|invite|share)/.test(id)) return 'materials';
+  if (/^(q-)?(needs|gap|research|source)/.test(id)) return 'evidence';
+  if (/^(q-)?(criterion|definition|logic|mechanism|opposing|counter|red-?line|cross|drill|clash)/.test(id)) return 'outline';
+  // 语义兜底（含旧版问题与未知 id）
+  if (/队友|成员|共享|协作|贡献|分工|邀请/.test(text) && !/质询|辩论|模考/.test(text)) return 'materials';
+  if (/证据|检索|来源|数据|案例|文献|统计|资料|核实|口径|覆盖率/.test(text) && !/对冲|反数据/.test(text)) return 'evidence';
+  if (/判准|定义|拆解|逻辑链|论点|机制|质询|预判|对方|攻防|反驳|回应|战场|框架|主张|论证|底线|让步|辩位|模考|数据对冲|反数据/.test(text)) return 'outline';
   return 'guide';
 }
 

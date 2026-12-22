@@ -4,6 +4,8 @@ import {
   copyText,
   formatFullTime,
   modelConfigHint,
+  queryKindCounts,
+  queryKindMeta,
   safeHttpUrl,
   truncate,
   withModelHint,
@@ -235,6 +237,11 @@ export default function PrepEvidence({ room, modelConfig, memberId, notify, onRo
     const counterQuery = s.counterSearch || '';
     const counterKey = counterQuery ? resultKey(s.id, 'counter', counterQuery) : '';
     const counterResult = counterKey ? researchResults[counterKey] : null;
+    const kindCounts = queryKindCounts(queries);
+    const kindSummary = ['support', 'counter', 'verify']
+      .filter((k) => kindCounts[k] > 0)
+      .map((k) => `${queryKindMeta(k).label} ${kindCounts[k]}`)
+      .join(' · ');
 
     return (
       <article key={s.id || `sugg-${index}`} className="prep-sugg-card">
@@ -247,6 +254,11 @@ export default function PrepEvidence({ room, modelConfig, memberId, notify, onRo
               {s.argumentTitle && (
                 <span className="prep-sugg-arg">
                   <PrepIcon name="layers" size={12} /> 对应论点：{s.argumentTitle}
+                </span>
+              )}
+              {kindSummary && (
+                <span className="prep-query-kind-summary" title="每条证据需求按「正查 + 反查/数据对冲 + 口径核实」三类设计检索词">
+                  <PrepIcon name="filter" size={12} /> {kindSummary}
                 </span>
               )}
             </div>
@@ -271,10 +283,14 @@ export default function PrepEvidence({ room, modelConfig, memberId, notify, onRo
               const key = resultKey(s.id, 'query', query);
               const result = researchResults[key];
               const busy = busyKey === key;
+              const kindMeta = queryKindMeta(q?.kind);
               return (
-                <div key={`${query}-${qi}`} className="prep-query-block">
+                <div key={`${query}-${qi}`} className={`prep-query-block prep-query-kind-${kindMeta.key}`}>
                   <div className="prep-query-row">
                     <div className="prep-query-main">
+                      <span className={`prep-qkind prep-qkind-${kindMeta.tone}`} title={kindMeta.desc}>
+                        {kindMeta.label}
+                      </span>
                       <span className="prep-query-chip">
                         <PrepIcon name="search" size={12} />
                         <span>{query}</span>
@@ -285,7 +301,7 @@ export default function PrepEvidence({ room, modelConfig, memberId, notify, onRo
                       <button
                         type="button"
                         className="prep-icon-btn prep-icon-btn-sm"
-                        onClick={() => handleCopyQuery(query)}
+                        onClick={() => handleCopyQuery(query, `${kindMeta.label}检索词`)}
                         title="复制检索词"
                         aria-label={`复制检索词：${query}`}
                       >
@@ -296,7 +312,7 @@ export default function PrepEvidence({ room, modelConfig, memberId, notify, onRo
                         className="prep-btn prep-btn-secondary prep-btn-xs"
                         onClick={() => runResearch(s, query, 'query')}
                         disabled={Boolean(busyKey)}
-                        title="调用后端联网搜索，并把结果加入共享资料"
+                        title={`调用后端联网搜索（${kindMeta.label}），并把结果加入共享资料`}
                       >
                         {busy ? (
                           <>
@@ -425,7 +441,7 @@ export default function PrepEvidence({ room, modelConfig, memberId, notify, onRo
             <PrepIcon name="search" size={20} /> 证据检索
           </h2>
           <p className="prep-tab-desc">
-            把每条证据需求变成可执行的检索：检索词 → 一键检索 → 结果自动进入共享资料；同时准备反面检索与核验要点。
+            把每条证据需求变成可执行的检索：按「正查（正面证据）+ 反查（数据对冲/反例）+ 口径核实（一手来源/年份/样本/指标）」设计检索词 → 一键检索 → 结果进入共享资料。
           </p>
         </div>
         <div className="prep-tab-actions">
@@ -466,7 +482,7 @@ export default function PrepEvidence({ room, modelConfig, memberId, notify, onRo
           <PrepEmpty
             icon="layers"
             title="先生成论点提纲，再生成检索建议"
-            desc="证据检索建议依赖提纲中的论点与证据需求：系统会为每条需求给出具体检索词、来源优先级、反面检索提示与核验要点。"
+            desc="证据检索建议依赖提纲中的论点与证据需求：系统会为每条需求给出正查、反查（数据对冲）、口径核实三类检索词，以及来源优先级与核验要点。"
           >
             <button type="button" className="prep-btn prep-btn-primary" onClick={() => onNavigate('outline')}>
               <PrepIcon name="layers" size={15} /> 去生成论点提纲
@@ -524,7 +540,7 @@ export default function PrepEvidence({ room, modelConfig, memberId, notify, onRo
             <span>
               {suggestions.length > 0
                 ? '完成后会替换当前建议；期间可继续查看下方旧建议。'
-                : '正在为每条证据需求设计检索词、来源优先级与核验要点，通常需要 20–60 秒，请稍候。'}
+                : '正在为每条证据需求设计正查 / 反查 / 口径核实三类检索词、来源优先级与核验要点，通常需要 20–60 秒，请稍候。'}
             </span>
           </div>
         </div>
@@ -535,7 +551,7 @@ export default function PrepEvidence({ room, modelConfig, memberId, notify, onRo
           <PrepEmpty
             icon="search"
             title="还没有证据检索建议"
-            desc="基于当前提纲中的论点与证据需求，AI 会给出具体的检索词、来源优先级、反面检索提示与核验要点；点击「一键检索」即可把搜索结果写入共享资料。"
+            desc="基于当前提纲中的论点与证据需求，AI 会给出具体检索词（正查 / 反查 / 口径核实）、来源优先级、反面检索提示与核验要点；点击「一键检索」即可把搜索结果写入共享资料。"
           >
             <button type="button" className="prep-btn prep-btn-primary" onClick={runGenerate}>
               <PrepIcon name="sparkles" size={15} /> 生成证据检索建议
@@ -570,7 +586,7 @@ export default function PrepEvidence({ room, modelConfig, memberId, notify, onRo
           <div className="prep-inline-note">
             <PrepIcon name="info" size={15} />
             <span>
-              点「一键检索」会调用后端联网搜索并把结果加入共享资料；每条建议都附有<strong>核验提示</strong>与<strong>反面检索</strong>，使用前请按提示核对来源与口径。没有搜索配置也能复制检索词手动添加。
+              点「一键检索」会调用后端联网搜索并把结果加入共享资料。每类检索词带标签：<strong>正查</strong>（证明我方论点）、<strong>反查</strong>（找对方可能引用的反数据/反例做对冲）、<strong>口径核实</strong>（核对一手来源、年份、样本与指标）。每条建议还附有<strong>核验提示</strong>与<strong>反面检索</strong>；<strong>数据必须亲自核实，AI 只做填充不编数据</strong>。没有搜索配置也能复制检索词手动添加。
             </span>
           </div>
 
@@ -607,7 +623,7 @@ export default function PrepEvidence({ room, modelConfig, memberId, notify, onRo
           <div className="prep-outline-foot">
             <div className="prep-outline-foot-text">
               <PrepIcon name="bulb" size={15} />
-              <span>检索只是起点：把关键资料标记为“已核实”，并在提纲里检查证据需求是否已全部覆盖；最后去「培训验证」检验实战引用情况。</span>
+              <span>检索只是起点：把关键资料标记为“已核实”（口径、时间、一手来源），按论点/证据需求关联，检查缺口是否清零；最后去「培训验证」检验实战引用、机制举证与防对冲情况。</span>
             </div>
             <div className="prep-outline-foot-actions">
               <button type="button" className="prep-btn prep-btn-secondary prep-btn-sm" onClick={() => onNavigate('materials')}>

@@ -13,20 +13,26 @@ import {
 } from './prepUtils';
 import { PrepEmpty, PrepIcon, PrepInlineError, PrepLoading, PrepScoreRing, PrepSpinner } from './PrepUi';
 
+/**
+ * 8 项指标（权重合计 1，与 backend/src/prep/validation.js 的 WEIGHTS 一致）。
+ * 培训校准（v2）：新增 mechanismCoverage 机制举证覆盖（评委「不听没有机理层面举证的论断」）；
+ * argumentCoverage 降为 5%；readiness 复用 5 维引导分（setup/framework/research/clash/drill）。
+ */
 const METRIC_DEFS = [
-  { key: 'readiness', label: '备赛就绪度', kind: 'score', weight: 0.2, icon: 'target', tone: 'teal', desc: '复用备赛引导的 readiness 加权得分（0–100），反映备赛侧的完成度。' },
+  { key: 'readiness', label: '备赛就绪度', kind: 'score', weight: 0.2, icon: 'target', tone: 'teal', desc: '复用 5 维备赛引导的 readiness 加权得分（0–100：辩题设定 10% · 拆题立论 30% · 资料证据 20% · 攻防质询 25% · 辩位演练 15%），反映备赛侧完成度。' },
   { key: 'evidenceCoverage', label: '证据需求覆盖', kind: 'ratio', weight: 0.15, icon: 'layers', tone: 'violet', desc: '已被共享资料覆盖的证据需求 / 全部证据需求；证明材料是否真的找齐。' },
-  { key: 'searchedSuggestionRate', label: '检索执行率', kind: 'ratio', weight: 0.1, icon: 'search', tone: 'blue', desc: '已执行检索的建议 / 全部检索建议；反映检索建议是否被落实。' },
-  { key: 'prepCitationShare', label: '备赛资料引用占比', kind: 'ratio', weight: 0.2, icon: 'link', tone: 'teal', desc: '可追溯到本房间共享资料的有效引用 / 全部有效引用；反映备赛成果在实战中的使用率。' },
+  { key: 'searchedSuggestionRate', label: '检索执行率', kind: 'ratio', weight: 0.1, icon: 'search', tone: 'blue', desc: '已执行检索的建议 / 全部检索建议；反映正查／反查／口径核实建议是否被落实。' },
+  { key: 'prepCitationShare', label: '备赛资料引用占比', kind: 'ratio', weight: 0.2, icon: 'link', tone: 'teal', desc: '可追溯到本房间共享资料的有效引用 / 全部有效引用；反映备赛资料在实战中的使用率。' },
   { key: 'citationValidity', label: '引用有效率', kind: 'ratio', weight: 0.15, icon: 'shield', tone: 'green', desc: '有效引用 /（有效引用 + 无效引用）；无效引用即模型编造、资料库中不存在的编号。' },
-  { key: 'argumentCoverage', label: '论点覆盖', kind: 'ratio', weight: 0.1, icon: 'flag', tone: 'blue', desc: '在实战发言中被关键词命中或引用了关联材料的论点 / 全部论点（启发式）。' },
-  { key: 'opponentHitRate', label: '攻防预判命中率', kind: 'ratio', weight: 0.1, icon: 'swap', tone: 'amber', desc: '对方发言命中了我方预判关键词的条目 / 全部预判（启发式）。' },
+  { key: 'argumentCoverage', label: '论点覆盖', kind: 'ratio', weight: 0.05, icon: 'flag', tone: 'blue', desc: '在实战发言中被关键词命中或引用了关联材料的论点 / 全部论点（启发式）。' },
+  { key: 'mechanismCoverage', label: '机制举证覆盖', kind: 'ratio', weight: 0.05, icon: 'bulb', tone: 'amber', desc: '论点机制（mechanism）关键词在我方发言中被命中的论点数 / 全部论点；对应评委「只听有机理举证的论断」（启发式）。' },
+  { key: 'opponentHitRate', label: '攻防预判命中率', kind: 'ratio', weight: 0.1, icon: 'swap', tone: 'rose', desc: '对方发言命中了我方预判关键词（含数据对冲）的条目 / 全部预判（启发式）。' },
 ];
 
 const COMPOSITE_HINT = {
-  起步: '准备与实战之间还有明显落差，优先补证据需求与攻防预判。',
+  起步: '准备与实战之间还有明显落差，优先补证据需求、逻辑链与攻防预判。',
   成形: '基础已具备，建议针对下方低分项逐项补齐，再打一场验证对比。',
-  扎实: '备赛成果已在实战中较好体现，继续打磨引用可追溯性与攻防命中。',
+  扎实: '备赛成果已在实战中较好体现，继续打磨机制举证、引用可追溯性与攻防命中。',
   可上场: '备赛与实战衔接良好，可重点复盘表达、临场反应等自动指标之外的部分。',
 };
 
@@ -165,6 +171,8 @@ export default function PrepValidation({ room, memberId, notify, onRoomUpdate, o
 
   const argTotal = counts.arguments ?? argRows.length;
   const argMatched = counts.argumentsMatched ?? argRows.filter((a) => a.matchedInDebate).length;
+  const mechTotal = argRows.length;
+  const mechMatched = counts.mechanismMatched ?? argRows.filter((a) => a.mechanismMatched).length;
   const needTotal = counts.needs ?? needRows.length;
   const needCovered = counts.needsCovered ?? needRows.filter((n) => n.covered).length;
   const oppTotal = counts.opposing ?? oppRows.length;
@@ -192,7 +200,7 @@ export default function PrepValidation({ room, memberId, notify, onRoomUpdate, o
             <PrepIcon name="chart" size={20} /> 培训验证
           </h2>
           <p className="prep-tab-desc">
-            把本房间的备赛成果与一场竞技场实战对照：综合得分、证据覆盖、检索执行、引用可追溯性、论点覆盖与攻防预判命中。
+            按六场培训与实战赛评委述票口径，把本房间的备赛成果与一场竞技场实战对照：综合得分、证据覆盖、检索执行、引用可追溯性、论点覆盖、机制举证覆盖与攻防预判命中。
           </p>
         </div>
       </div>
@@ -395,7 +403,7 @@ export default function PrepValidation({ room, memberId, notify, onRoomUpdate, o
                 <span className="prep-report-level-hint">{COMPOSITE_HINT[compositeLevel] || COMPOSITE_HINT.起步}</span>
               </div>
               <div className="prep-report-formula">
-                综合得分 = 7 项指标按权重加权（满分 100）：就绪度 20% · 证据覆盖 15% · 检索执行 10% · 备赛引用占比 20% · 引用有效率 15% · 论点覆盖 10% · 攻防命中 10%
+                综合得分 = 8 项指标按权重加权（满分 100）：就绪度 20% · 证据覆盖 15% · 检索执行 10% · 备赛引用占比 20% · 引用有效率 15% · 论点覆盖 5% · 机制举证覆盖 5% · 攻防命中 10%
               </div>
             </div>
             <div className="prep-report-hero-ring">
@@ -419,6 +427,13 @@ export default function PrepValidation({ room, memberId, notify, onRoomUpdate, o
                 <span className="prep-stat-den">/{argTotal}</span>
               </span>
               <span className="prep-count-label">论点命中</span>
+            </div>
+            <div className="prep-count-item">
+              <span className="prep-count-num prep-stat-num-amber">
+                {mechMatched}
+                <span className="prep-stat-den">/{mechTotal}</span>
+              </span>
+              <span className="prep-count-label">机制举证命中</span>
             </div>
             <div className="prep-count-item">
               <span className="prep-count-num prep-stat-num-violet">
@@ -504,13 +519,13 @@ export default function PrepValidation({ room, memberId, notify, onRoomUpdate, o
             <section className="prep-card prep-bd-section">
               <div className="prep-section-head">
                 <div>
-                  <h3 className="prep-section-title">论点覆盖明细</h3>
-                  <p className="prep-section-sub">“发言命中”= 我方发言出现论点关键词；“引用关联资料”= 引用了关联到该论点的共享资料。</p>
+                  <h3 className="prep-section-title">论点覆盖与机制举证明细</h3>
+                  <p className="prep-section-sub">“发言命中”= 我方发言出现论点关键词；“机制举证”= 发言中出现该论点机制的关键词；“引用关联资料”= 引用了关联到该论点的共享资料。</p>
                 </div>
                 <span className="prep-section-count">{argRows.length} 个论点</span>
               </div>
               {argRows.length === 0 ? (
-                <p className="prep-muted">本房间还没有论点提纲，无法评估论点覆盖。生成提纲后重新生成报告即可。</p>
+                <p className="prep-muted">本房间还没有论点提纲，无法评估论点覆盖与机制举证。生成提纲后重新生成报告即可。</p>
               ) : (
                 <ul className="prep-bd-list">
                   {argRows.map((a, i) => (
@@ -523,6 +538,7 @@ export default function PrepValidation({ room, memberId, notify, onRoomUpdate, o
                       </div>
                       <div className="prep-bd-tags">
                         <span className={`prep-bd-status ${a.matchedInDebate ? 'is-ok' : 'is-miss'}`}>{a.matchedInDebate ? '发言命中' : '发言未命中'}</span>
+                        <span className={`prep-bd-status ${a.mechanismMatched ? 'is-ok' : 'is-miss'}`}>{a.mechanismMatched ? '机制已举证' : '机制未讲出'}</span>
                         <span className={`prep-bd-status ${a.evidenceCited ? 'is-ok' : 'is-miss'}`}>{a.evidenceCited ? '引用了关联资料' : '未引用关联资料'}</span>
                         <span className="prep-bd-status is-muted">关联资料 {a.linkedMaterialCount ?? 0} 条</span>
                       </div>
@@ -715,13 +731,13 @@ export default function PrepValidation({ room, memberId, notify, onRoomUpdate, o
             <h4 className="prep-subhead">评估方式与边界</h4>
             <ul className="prep-note-list">
               <li>
-                <strong>自动指标：</strong>基于本房间的提纲、证据需求、共享资料与辩论记录（发言文本、引用编号、来源）计算；权重见“各项指标”，综合得分 = 100 × Σ(指标 × 权重)，保留 1 位小数。
+                <strong>自动指标：</strong>基于本房间的提纲（含逻辑链、预判与数据对冲、摸打结堵质询、底线让步、辩位分工与模考计划）、证据需求、共享资料与辩论记录（发言文本、引用编号、来源）计算；权重见“各项指标”，综合得分 = 100 × Σ(指标 × 权重)，保留 1 位小数。培训口径：机制举证覆盖对应评委「不听没有机理层面举证的论断」。
               </li>
               <li>
-                <strong>启发式边界：</strong>论点覆盖与对方命中采用关键词/引用匹配，可能漏掉同义表达或反讽；引用可追溯性依赖“链接或标题匹配”，标题差异可能造成误判。指标用于发现落差，不替代人工判断。
+                <strong>启发式边界：</strong>论点覆盖、机制举证覆盖与对方命中采用关键词/引用匹配，可能漏掉同义表达或反讽，也可能因关键词重合误判；机制举证只判「机制关键词是否说出」，不判机制逻辑是否正确。引用可追溯性依赖“链接或标题匹配”，标题差异可能造成误判。指标用于发现落差，不替代人工判断。
               </li>
               <li>
-                <strong>人工/评委 rubric：</strong>立论深度、逻辑衔接、表达感染力、临场反应、质询质量、团队配合与礼仪等无法自动衡量的部分，建议由队内互评或评委按评分表补充，与自动报告交叉印证。
+                <strong>人工/评委 rubric（按六场培训与实战赛评委述票口径）：</strong>定义与判准合题性、机制举证深度、数据实证与数据对冲/口径、交锋回应与战场推进、技术动作（三辩摸打结堵、四辩打扫战场）、底线与团队/价值回扣等无法自动衡量的部分，建议由 3 名评委/队内互评按 1–5 分独立打分，与自动报告交叉印证。
               </li>
               <li>
                 <strong>使用闭环：</strong>查看低分项与明细 → 回到论点提纲 / 证据检索 / 共享资料补强 → 下一场辩论后再次生成报告，对比指标变化；历史报告会保留最近 20 份。
