@@ -1,0 +1,1 @@
+![Debate workbench diagram: affirmative and negative speech bubbles connect through topic setup, outline, materials and a simulated debate to training validation and review/export, all inside a terminal and DSH session](preview.svg)

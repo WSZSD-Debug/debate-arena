@@ -11,6 +11,13 @@ description: "在终端/DSH 里使用 AI 辩论竞技场的「终端备赛工作
 - 详细命令与数据位置见 `workbench/README.md`。
 - 你（Agent）负责：先看当前状态，再按流程一步步调用 CLI，把关键输出解释给用户；涉及生成/检索/开赛的耗时操作先提醒；不要把模型 Key 打印出来；不要编造证据或数据（工作台生成的提纲/检索词也只是待核实草稿）。
 
+## 在 DSH 里怎么调用
+
+- 安装了 `dsh-debate-workbench` 插件时（本仓库 `workbench/dsh-plugin/`），优先用模型工具 `debate_workbench`：参数 `args` 就是工作台 CLI 参数数组（不要带 `node workbench/cli.js`），例如 `["status"]`、`["guide"]`、`["outline","generate"]`、`["materials","add","--title","…","--content","…","--url","https://…","--need","1","--verified","--cred","high"]`、`["debate","run","--preset","quick"]`、`["validate"]`、`["review"]`。可选 `mock:true`（离线演示，秒回）、`room:"<房间ID|邀请码>"`（临时指定房间，不改当前房间）。工具返回工作台文本输出；拿不到工具时再用下面的 shell 命令。
+- 用户可以直接输入 `/debate-workbench` 让 DSH 把本技能注入本轮对话；也可以输入 `/workbench [参数]` 直接运行工作台命令（默认 `status`），如 `/workbench guide`、`/workbench --mock debate run --preset quick`。
+- 没装插件、或在普通终端里：在 `debate-arena` 仓库根目录运行下面的 `node workbench/cli.js ...` 命令。
+- 无论走哪种入口，命令都在仓库根目录执行（判定依据：存在 `workbench/cli.js`）；工具默认 10 分钟超时，生成/开赛超过 2 分钟时提醒用户可以等待或改用 `--mock` 先走通流程。
+
 ## 第 0 步：定位仓库与环境自检
 
 命令必须在 `debate-arena` 仓库根目录执行（判断依据：存在 `workbench/cli.js`）。若当前目录不是，先 `cd` 到该仓库（或向用户确认路径）。

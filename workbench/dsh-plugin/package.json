@@ -1,0 +1,44 @@
+{
+  "name": "dsh-debate-workbench",
+  "version": "0.1.0",
+  "private": true,
+  "description": "debate-arena 终端备赛工作台（DeepSeek-Harness 插件）：模型工具 debate_workbench、斜杠命令 /workbench 与内嵌技能 debate-workbench，在 DSH 里一步步走完备赛闭环（辩题 → 提纲 → 资料 → 模拟开赛 → 培训验证 → 复盘导出）。",
+  "type": "module",
+  "license": "MIT",
+  "main": "./index.js",
+  "exports": {
+    ".": "./index.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "index.js",
+    "lib/",
+    "skills/",
+    "locale/*.json",
+    "docs/",
+    "icon.svg",
+    "cordis.patch.yml",
+    "README.md"
+  ],
+  "scripts": {
+    "test": "node --test test/*.test.js"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "keywords": [
+    "deepseek-harness",
+    "dsh",
+    "dsh-plugin",
+    "debate",
+    "debate-arena",
+    "workbench"
+  ]
+}

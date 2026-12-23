@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "辩论备赛工作台",
+    "description": "在 DeepSeek-Harness 里运行 debate-arena 终端备赛工作台：新建/选择辩题房间、智能引导、论点提纲、证据检索建议与共享资料管理、用共享资料模拟开赛（模型辩手逐轮发言、引用校验）、8 指标培训验证、复盘与 Markdown 导出。提供模型工具 debate_workbench、斜杠命令 /workbench 与技能 debate-workbench；数据保存在 debate-arena 仓库本地，不启动网站。真实模型生成提纲/开赛约 30–120 秒；mock:true（或 --mock）为离线演示。提纲、检索建议与模拟发言都是待核实草稿，不是已核实事实。",
+    "detail": "docs/DETAIL.md"
+  }
+}

@@ -1,0 +1,7 @@
+<svg width="36" height="36" viewBox="0 0 36 36" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <!-- 辩论备赛工作台：一对交错的对话气泡（正/反方）+ 中间的备赛笔记横线，整体 18–24 单位宽，透明底 -->
+  <path d="M5 9.5C5 7.57 6.57 6 8.5 6H20.5C22.43 6 24 7.57 24 9.5V18.5C24 20.43 22.43 22 20.5 22H13.2L9.2 25.6C8.52 26.22 7.5 25.74 7.5 24.82V22H8.5C6.57 22 5 20.43 5 18.5V9.5Z" fill="#3B82F6" fill-opacity="0.16" stroke="#2563EB" stroke-width="1.9" stroke-linejoin="round"/>
+  <path d="M14.5 16.5C14.5 14.57 16.07 13 18 13H28C29.93 13 31.5 14.57 31.5 16.5V24.5C31.5 26.43 29.93 28 28 28H27.5V30.82C27.5 31.74 26.48 32.22 25.8 31.6L21.8 28H18C16.07 28 14.5 26.43 14.5 24.5V16.5Z" fill="#F8FAFC" stroke="#0F766E" stroke-width="1.9" stroke-linejoin="round"/>
+  <path d="M18.5 19.5H27.5M18.5 23H24.5" stroke="#0F766E" stroke-width="1.8" stroke-linecap="round"/>
+  <path d="M9.5 12.5H19.5M9.5 16H16.5" stroke="#2563EB" stroke-width="1.8" stroke-linecap="round"/>
+</svg>

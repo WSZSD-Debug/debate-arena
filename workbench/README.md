@@ -75,11 +75,24 @@ node workbench/cli.js --mock review
 ## 在 DSH（DeepSeek-Harness）中使用
 
 工作台是普通 Node CLI，DSH 的终端 / shell 工具可直接运行 `node workbench/cli.js ...`（在 `debate-arena` 目录下）。
-另外仓库自带一个 DSH 技能 [`workbench/dsh-skill/debate-workbench/SKILL.md`](dsh-skill/debate-workbench/SKILL.md)：
+另外仓库自带 DSH 插件 **`dsh-debate-workbench`**（[`workbench/dsh-plugin/`](dsh-plugin/README.md)），把工作台接进 DSH，提供三处入口 + 插件详情页：
 
-- 把 `workbench/dsh-skill/debate-workbench/` 复制到 `~/.agents/skills/debate-workbench/`（本机用户技能目录），重启/新开 DSH 会话后，在技能目录里选择 `debate-workbench`（或输入 `/debate-workbench`，取决于客户端），DSH 会按该技能说明引导你一步步运行工作台命令。
-- 已在 DSH 会话中时，也可以直接说「用终端备赛工作台帮我从辩题 X 走完备赛」，Agent 会按工作台说明执行命令。
-- 不需要安装为 DSH 插件、不需要启动任何 Web 服务；不使用模型 Key 的 `doctor` / `room list` / `guide` / `materials` / `review` 等命令可随时运行。
+| 入口 | 用法 |
+|---|---|
+| 模型工具 `debate_workbench` | Agent 在对话里直接调用，参数 `args` 是工作台 CLI 参数数组（如 `["status"]`、`["guide"]`、`["outline","generate"]`、`["debate","run","--preset","quick"]`）；`mock:true` 离线演示，`room` 临时指定房间 |
+| 斜杠命令 `/workbench` | 用户直接运行：`/workbench`（默认 `status`）、`/workbench guide`、`/workbench --mock debate run --preset quick` |
+| 技能 `debate-workbench` | 第 0–8 步操作说明；输入 `/debate-workbench` 可注入本轮对话，模型也可通过技能工具加载 |
+
+安装（二选一，装到正在用的 profile，通常是 desktop）：
+
+- 打开 DSH **插件** 页 → **添加插件** → 选择本仓库 `workbench/dsh-plugin/` 目录；或
+- 在 DSH 会话里让 Agent 调 `plugin_manager`：`action=install_bundle`，`target` 填 `workbench/dsh-plugin` 的**绝对路径**。
+
+本地目录按链接方式安装，插件通过相对位置找到仓库（无需复制）；安装后无需手动复制技能到 `~/.agents/skills/`。技能、工具、命令都注册在插件里。
+`--mock`（工具 `mock:true`）仍可离线走通全流程；不启动任何 Web 服务。
+
+> 不装插件也能用：在 DSH 会话里直接说「用终端备赛工作台帮我从辩题 X 走完备赛」，Agent 会按 `workbench/cli.js` 命令执行；`doctor` / `room list` / `guide` / `materials` / `review` 等不调用模型的命令随时可运行。插件只有桌面/Web 这类带 Host 与技能服务的 profile 才生效；headless profile 需自行安装。
+> 插件安装、权限、依赖与限制详见 [`dsh-plugin/README.md`](dsh-plugin/README.md)。
 
 ## 命令速查
 
@@ -155,9 +168,11 @@ node workbench/cli.js --mock review
 
 ```powershell
 node --test workbench/test/workbench.test.js
+node --test workbench/dsh-plugin/test/plugin.test.js   # DSH 插件（清单/元数据/参数/仓库定位/超时取消/mock 全流程）
+cd workbench/dsh-plugin && npm test                    # 等价于上一行（在插件目录内）
 ```
 
-覆盖：mock 全流程闭环（建房间→提纲→检索建议→检索/资料/去重/核实/关联/点赞/评论→模拟开赛→验证→复盘/环比/笔记→导出）、轮次预设解析、CLI 帮助/JSON/参数解析（布尔开关不吞值）、房间序号/ID/邀请码切换与 `--room` 临时覆盖、各类边界错误提示、解耦检查（`prep/**` 不引用 debateEngine/realtime/workbench）。
+覆盖：mock 全流程闭环（建房间→提纲→检索建议→检索/资料/去重/核实/关联/点赞/评论→模拟开赛→验证→复盘/环比/笔记→导出）、轮次预设解析、CLI 帮助/JSON/参数解析（布尔开关不吞值）、房间序号/ID/邀请码切换与 `--room` 临时覆盖、各类边界错误提示、解耦检查（`prep/**` 不引用 debateEngine/realtime/workbench）；插件测试另覆盖 bundle patch/导出/元数据/图标/详情图、技能解析、参数拆分与规范化、仓库定位、输出截断、`apply` 注册与释放、子进程 mock 全流程、超时/取消与 `/workbench` handler。
 
 ## 设计约定
 

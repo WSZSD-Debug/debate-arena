@@ -1,0 +1,78 @@
+<svg width="640" height="300" viewBox="0 0 640 300" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Debate workbench diagram: affirmative and negative speech bubbles connect through topic setup, outline, materials and a simulated debate to training validation and review/export">
+  <defs>
+    <linearGradient id="dbw_bg" x1="0" y1="0" x2="640" y2="300" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#EFF6FF"/>
+      <stop offset="1" stop-color="#ECFDF5"/>
+    </linearGradient>
+    <linearGradient id="dbw_aff" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#3B82F6"/>
+      <stop offset="1" stop-color="#2563EB"/>
+    </linearGradient>
+    <linearGradient id="dbw_neg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#14B8A6"/>
+      <stop offset="1" stop-color="#0F766E"/>
+    </linearGradient>
+  </defs>
+  <rect width="640" height="300" rx="20" fill="url(#dbw_bg)"/>
+
+  <!-- Left: affirmative / negative speech bubbles -->
+  <g>
+    <rect x="36" y="42" width="210" height="92" rx="16" fill="url(#dbw_aff)"/>
+    <path d="M62 134 L88 134 L62 156 Z" fill="#2563EB"/>
+    <circle cx="64" cy="68" r="11" fill="#FFFFFF" fill-opacity="0.28"/>
+    <path d="M58 68 L62 72 L71 63" stroke="#FFFFFF" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+    <rect x="84" y="59" width="128" height="9" rx="4.5" fill="#FFFFFF" fill-opacity="0.92"/>
+    <rect x="84" y="76" width="92" height="8" rx="4" fill="#FFFFFF" fill-opacity="0.6"/>
+    <rect x="56" y="98" width="126" height="7" rx="3.5" fill="#FFFFFF" fill-opacity="0.45"/>
+
+    <rect x="36" y="170" width="210" height="92" rx="16" fill="url(#dbw_neg)"/>
+    <path d="M62 170 L88 170 L62 148 Z" fill="#0F766E"/>
+    <circle cx="64" cy="196" r="11" fill="#FFFFFF" fill-opacity="0.28"/>
+    <path d="M64 190 L64 202 M58 196 L70 196" stroke="#FFFFFF" stroke-width="3.2" stroke-linecap="round"/>
+    <rect x="84" y="187" width="128" height="9" rx="4.5" fill="#FFFFFF" fill-opacity="0.92"/>
+    <rect x="84" y="204" width="100" height="8" rx="4" fill="#FFFFFF" fill-opacity="0.6"/>
+    <rect x="56" y="228" width="120" height="7" rx="3.5" fill="#FFFFFF" fill-opacity="0.45"/>
+  </g>
+
+  <!-- Middle: workflow nodes (topic, outline, materials, simulated debate) -->
+  <g stroke="#94A3B8" stroke-width="2.4" stroke-dasharray="5 6" fill="none" stroke-linecap="round">
+    <path d="M256 88 C 286 88, 286 62, 314 62"/>
+    <path d="M256 216 C 286 216, 286 240, 314 240"/>
+    <path d="M350 84 L350 214"/>
+  </g>
+  <g>
+    <!-- Step 1: topic -->
+    <circle cx="342" cy="60" r="24" fill="#FFFFFF" stroke="#2563EB" stroke-width="3"/>
+    <path d="M331 60 H353 M342 49 V71" stroke="#2563EB" stroke-width="3" stroke-linecap="round"/>
+    <!-- Step 2: outline -->
+    <circle cx="342" cy="118" r="24" fill="#FFFFFF" stroke="#2563EB" stroke-width="3"/>
+    <path d="M331 110 H353 M331 118 H349 M331 126 H343" stroke="#2563EB" stroke-width="3" stroke-linecap="round"/>
+    <!-- Step 3: materials -->
+    <circle cx="342" cy="176" r="24" fill="#FFFFFF" stroke="#0F766E" stroke-width="3"/>
+    <path d="M332 176 L340 184 L353 168" stroke="#0F766E" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+    <!-- Step 4: simulated debate -->
+    <circle cx="342" cy="234" r="24" fill="#FFFFFF" stroke="#0F766E" stroke-width="3"/>
+    <path d="M333 224 L333 244 L350 234 Z" fill="#0F766E"/>
+  </g>
+
+  <!-- Right: training validation and review/export -->
+  <g>
+    <rect x="398" y="42" width="206" height="102" rx="16" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="2"/>
+    <rect x="416" y="58" width="72" height="10" rx="5" fill="#0F172A" fill-opacity="0.72"/>
+    <rect x="416" y="84" width="120" height="9" rx="4.5" fill="#E2E8F0"/>
+    <rect x="416" y="84" width="84" height="9" rx="4.5" fill="#3B82F6"/>
+    <rect x="416" y="102" width="120" height="9" rx="4.5" fill="#E2E8F0"/>
+    <rect x="416" y="102" width="104" height="9" rx="4.5" fill="#14B8A6"/>
+    <rect x="416" y="120" width="80" height="9" rx="4.5" fill="#E2E8F0"/>
+    <rect x="416" y="120" width="56" height="9" rx="4.5" fill="#F59E0B"/>
+    <circle cx="566" cy="84" r="14" fill="#EFF6FF"/>
+    <path d="M560 84 L564 88 L573 79" stroke="#2563EB" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+
+    <rect x="398" y="164" width="206" height="102" rx="16" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="2"/>
+    <rect x="416" y="180" width="84" height="10" rx="5" fill="#0F172A" fill-opacity="0.72"/>
+    <rect x="416" y="206" width="94" height="8" rx="4" fill="#E2E8F0"/>
+    <rect x="416" y="222" width="146" height="8" rx="4" fill="#E2E8F0"/>
+    <rect x="416" y="238" width="114" height="8" rx="4" fill="#E2E8F0"/>
+    <path d="M556 226 L566 236 L584 214" stroke="#0F766E" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+  </g>
+</svg>
