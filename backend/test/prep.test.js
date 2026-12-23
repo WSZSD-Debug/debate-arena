@@ -2792,6 +2792,77 @@ test('dev-mock：识别备赛提纲/检索建议 prompt，返回可规范化、�
 });
 
 // =========================================================================
+// 9.5 终端工作台新增的服务能力（listAllRooms / linkMaterialSuggestion）
+// =========================================================================
+
+test('listAllRooms：不按成员过滤，列出本机全部房间（含非成员房间；按更新时间倒序）', () => {
+  const svc = prep.createPrepService({ dataFile: null });
+  const r1 = svc.createRoom({ topic: '排序一', memberId: 'm_a', memberName: '甲' });
+  const r2 = svc.createRoom({ topic: '排序二', memberId: 'm_b', memberName: '乙' });
+  // 'm_c' 不属于任何房间：listRooms 为空，listAllRooms 仍返回 2 个
+  assert.equal(svc.listRooms('m_c').length, 0);
+  // 更新 r1（改名），使 r1 的 updatedAt 晚于 r2 → 列表按更新时间倒序时 r1 在前
+  svc.patchRoom(r1.id, { memberId: 'm_a', patch: { name: '排序一（更新）' } });
+  const all = svc.listAllRooms();
+  assert.equal(all.length, 2);
+  assert.deepEqual(all.map(x => x.id).sort(), [r1.id, r2.id].sort());
+  assert.equal(all[0].id, r1.id);
+  // 摘要字段（不含资料正文/dossier，避免终端列表过重）
+  assert.ok(all[0].topic && all[0].code && all[0].id);
+  assert.equal(all[0].materials, undefined);
+  assert.equal(all[0].dossier, undefined);
+});
+
+test('linkMaterialSuggestion：把已有资料挂到检索建议（置 searched、合并 materialIds、补关联，不新建/不重复）', async () => {
+  const svc = prep.createPrepService({ dataFile: null });
+  const room = svc.createRoom({ topic: '人工智能利大于弊', memberId: 'm_l', memberName: '甲' });
+  // 用假模型（dev-mock 的备赛分支）生成提纲与检索建议，得到真实的 suggestion/need/argument ID
+  const modelConfig = { baseURL: 'http://fake.local/v1', model: 'fake-model', apiKey: 'sk-test-secret-456' };
+  installFakeModel([
+    params => devMock.mockChat(params),
+    params => devMock.mockChat(params),
+  ]);
+  await svc.generateOutline(room.id, { memberId: 'm_l', modelConfig });
+  await svc.generateEvidenceSuggestions(room.id, { memberId: 'm_l', modelConfig });
+
+  const before = svc.getRoom(room.id);
+  const sug = before.dossier.evidenceSuggestions[0];
+  assert.ok(sug && sug.id, '应生成检索建议');
+  assert.equal(sug.status, 'suggested');
+  assert.equal(sug.materialIds.length, 0);
+  assert.equal(before.materials.length, 0);
+  const argId = sug.argumentId;
+  const needId = sug.needId;
+
+  const added = svc.addMaterial(room.id, {
+    memberId: 'm_l',
+    material: { title: '资料一', content: '内容', url: 'https://example.org/a', type: '统计数据' },
+  });
+  const mid = added.material.id;
+  assert.equal(svc.getRoom(room.id).materials.length, 1);
+  assert.equal(added.material.argumentId, null, '手动添加未指定关联');
+
+  const linked = svc.linkMaterialSuggestion(room.id, mid, { memberId: 'm_l', suggestionId: sug.id });
+  assert.equal(linked.suggestion.status, 'searched');
+  assert.deepEqual(linked.suggestion.materialIds, [mid]);
+  assert.equal(linked.material.suggestionId, sug.id);
+  assert.equal(linked.material.argumentId, argId, '从建议补论点关联');
+  assert.equal(linked.material.needId, needId, '从建议补需求关联');
+  // 幂等：重复关联不新增资料、不重复 materialIds
+  const again = svc.linkMaterialSuggestion(room.id, mid, { memberId: 'm_l', suggestionId: sug.id });
+  assert.equal(again.room.materials.length, 1);
+  assert.deepEqual(again.suggestion.materialIds, [mid]);
+  // 统计：已检索建议数与需求覆盖
+  assert.equal(again.room.stats.searchedSuggestionCount, 1);
+  assert.equal(again.room.stats.coveredNeedCount, 1);
+  // 不存在的建议 / 非成员 / 不存在的资料 / 缺少 suggestionId
+  assert.throws(() => svc.linkMaterialSuggestion(room.id, mid, { memberId: 'm_l', suggestionId: 'sug_nope' }), /证据检索建议不存在/);
+  assert.throws(() => svc.linkMaterialSuggestion(room.id, 'mat_nope', { memberId: 'm_l', suggestionId: sug.id }), /资料不存在/);
+  assert.throws(() => svc.linkMaterialSuggestion(room.id, mid, { memberId: 'stranger', suggestionId: sug.id }), /不是该备赛房间的成员/);
+  assert.throws(() => svc.linkMaterialSuggestion(room.id, mid, { memberId: 'm_l' }), /缺少 suggestionId/);
+});
+
+// =========================================================================
 // 10. 解耦红线
 // =========================================================================
 

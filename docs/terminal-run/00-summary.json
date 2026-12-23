@@ -1,0 +1,72 @@
+{
+  "runAt": "2026-12-23T11:23:37.846Z",
+  "command": "node workbench/cli.js (real model; room create → outline generate → suggestions generate → research → materials add×4 → debate run --preset full → validate)",
+  "room": {
+    "id": "prep_0ebf0c270b",
+    "code": "BTYDRN",
+    "name": "终端验证队",
+    "topic": "人工智能的发展利大于弊",
+    "side": "affirmative",
+    "format": "华辩",
+    "materials": 4,
+    "verified": 4,
+    "arguments": 4,
+    "needs": 8,
+    "coveredNeeds": 4,
+    "suggestions": 8,
+    "searchedSuggestions": 4
+  },
+  "debate": {
+    "id": "wd_20261223-191904",
+    "rounds": 8,
+    "preset": "full",
+    "label": "全真对练（8 轮）",
+    "citations": 27,
+    "invalidCitations": 0,
+    "tools": 15
+  },
+  "validation": {
+    "id": "vr_d84cfd9454",
+    "composite": 85.5,
+    "metrics": {
+      "readiness": 90,
+      "evidenceCoverage": 0.5,
+      "searchedSuggestionRate": 0.5,
+      "prepCitationShare": 1,
+      "citationValidity": 1,
+      "argumentCoverage": 1,
+      "mechanismCoverage": 1,
+      "opponentHitRate": 1,
+      "composite": 85.5
+    },
+    "counts": {
+      "speeches": 8,
+      "arguments": 4,
+      "argumentsMatched": 4,
+      "mechanismMatched": 4,
+      "needs": 8,
+      "needsCovered": 4,
+      "suggestions": 8,
+      "suggestionsSearched": 4,
+      "validCitations": 27,
+      "invalidCitations": 0,
+      "traceableCitations": 27,
+      "opposing": 4,
+      "opponentHits": 4
+    },
+    "weights": {
+      "readiness": 0.2,
+      "evidenceCoverage": 0.15,
+      "searchedSuggestionRate": 0.1,
+      "prepCitationShare": 0.2,
+      "citationValidity": 0.15,
+      "argumentCoverage": 0.05,
+      "mechanismCoverage": 0.05,
+      "opponentHitRate": 0.1
+    },
+    "suggestions": [
+      "证据缺口：论点「发展增强安全与监管能力」的 2 项证据需求未覆盖（「需要关于人工智能在风险监测、安全防御与监管科技中应用的行业综述，说明防御…」、「需要权威机构关于安全治理与监管能力建设的政策综述，说明制度与技术协同的趋…」；全房间共 4 项未覆盖）。建议在共享资料中补充可追溯的官方统计/权威报告，并关联到对应证据需求。",
+      "检索执行：还有 4 条证据检索建议处于「待检索」。建议按检索词补齐资料，并在共享资料中关联对应证据需求。"
+    ]
+  }
+}

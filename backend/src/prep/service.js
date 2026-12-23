@@ -1,4 +1,4 @@
-﻿/**
+/**
  * 备赛模块业务服务（房间/共享资料/提纲/检索建议/检索/验证/导出）。
  *
  * 解耦红线：本文件只依赖通用基础设施（search/webSearch、services/aiService、utils/json）
@@ -867,6 +867,13 @@ function createPrepService(options = {}) {
       .map(serializeRoomSummary);
   }
 
+  /** 列出本机全部备赛房间（终端工作台用于发现历史房间/房间码；不按成员过滤） */
+  function listAllRooms() {
+    return [...rooms.values()]
+      .sort((a, b) => asString(b.updatedAt || b.createdAt).localeCompare(asString(a.updatedAt || a.createdAt)))
+      .map(serializeRoomSummary);
+  }
+
   function getRoom(id) {
     return serializeRoom(findRoomOrThrow(id));
   }
@@ -1173,6 +1180,27 @@ function createPrepService(options = {}) {
     return { room: serializeRoom(room), material: clone(material), duplicate: false };
   }
 
+  /** 把已有资料挂到证据检索建议上（标记建议为已检索；不新建/不重复入库） */
+  function linkMaterialSuggestion(id, mid, input) {
+    const room = findRoomOrThrow(id);
+    const body = isPlainObject(input) ? input : {};
+    requireMember(room, body.memberId);
+    const material = findMaterialOrThrow(room, mid);
+    const suggestion = findSuggestion(room, body.suggestionId);
+    if (body.suggestionId && !suggestion) throw new PrepError(404, '证据检索建议不存在');
+    if (!suggestion) throw new PrepError(400, '缺少 suggestionId');
+    const now = nowIso();
+    // 模块级 linkMaterialToSuggestion(room, suggestionId, materialId)：合并 materialIds 并置 searched
+    linkMaterialToSuggestion(room, suggestion.id, material.id);
+    if (!material.suggestionId) material.suggestionId = suggestion.id;
+    if (!material.argumentId && suggestion.argumentId) material.argumentId = suggestion.argumentId;
+    if (!material.needId && suggestion.needId) material.needId = suggestion.needId;
+    material.updatedAt = now;
+    room.updatedAt = now;
+    save();
+    return { room: serializeRoom(room), material: clone(material), suggestion: clone(suggestion) };
+  }
+
   function patchMaterial(id, mid, input) {
     const room = findRoomOrThrow(id);
     const body = isPlainObject(input) ? input : {};
@@ -1362,6 +1390,7 @@ function createPrepService(options = {}) {
     createRoom,
     joinRoom,
     listRooms,
+    listAllRooms,
     getRoom,
     patchRoom,
     getGuide,
@@ -1372,6 +1401,7 @@ function createPrepService(options = {}) {
     research,
     addMaterial,
     patchMaterial,
+    linkMaterialSuggestion,
     deleteMaterial,
     toggleLike,
     addComment,

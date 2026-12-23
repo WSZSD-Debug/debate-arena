@@ -6,8 +6,19 @@
 
 1. **实时对战与观战**：房间码 + 分享链接、SSE 实时直播、快照重连、主持控制、观众聊天/应援/投票、观战大厅。
 2. **辅助辩手备赛（独立模块，v2 按六场培训逐字稿校准）**：5 维智能引导（含培训技术动作卡与模考计划）、自动生成论点提纲（判准防御/逻辑链/数据对冲/摸打结堵/底线让步/辩位分工/模考）、证据检索建议（正查/反查/口径核实）、房间/队伍维度共享资料、8 指标培训验证报告。备赛模块与竞技场解耦，互不干扰；通过「用备赛资料开赛」和「培训验证」两条显式单向链路衔接。
+3. **终端备赛工作台（`workbench/`，新增，2026-12）**：不启动网站，在终端 / DSH 里从辩题出发一步步走完备赛——新建/选择房间 → 智能引导 → 生成/打磨提纲 → 证据检索建议与共享资料管理 → 用共享资料模拟开赛（模型辩手逐轮发言、引用校验）→ 培训验证 → 复盘（指标环比、低分项回补动作、笔记）与 Markdown 导出。复用同一套备赛模块与辩论引擎；`--mock` 可离线走通全流程。详见 [`workbench/README.md`](workbench/README.md)，DSH 技能见 [`workbench/dsh-skill/debate-workbench/SKILL.md`](workbench/dsh-skill/debate-workbench/SKILL.md)。
 
-技术栈：Node.js · Express · React · Vite · OpenAI 兼容 API（默认 DeepSeek）· SSE
+> 2026-12：Web 版（实时观战 + 网页备赛工作台）停在这里不再扩展；新需求转向终端工作台。
+>
+> **终端快速开始**（仓库根目录）：
+> ```powershell
+> node workbench/cli.js                  # 交互菜单：按数字一步步走
+> node workbench/cli.js doctor           # 环境自检（模型/Key 来源/搜索/数据文件）
+> node workbench/cli.js --mock repl      # 离线演示：不联网、不花钱
+> ```
+> 完整命令速查、数据位置与模拟开赛说明见 [`workbench/README.md`](workbench/README.md)。
+
+技术栈：Node.js · Express · React · Vite · OpenAI 兼容 API（默认 DeepSeek）· SSE（Web 版）；终端工作台仅需 Node.js
 
 > 文档：架构与解耦见 [`docs/architecture.md`](docs/architecture.md)；培训思路 → 能力 → 验证指标/评估方式（v2）见 [`docs/training-validation.md`](docs/training-validation.md)；六场逐字稿要点见 [`docs/training-transcript-digest.md`](docs/training-transcript-digest.md)；校准规格见 [`docs/calibration-spec.md`](docs/calibration-spec.md)；会议录像/逐字稿来源见 [`docs/meeting-training-notes.md`](docs/meeting-training-notes.md)。
 
@@ -80,6 +91,15 @@ frontend/src
   App.jsx                  导航、会话/分享链接、备赛→开赛桥接
 scripts/e2e-smoke.js        后端全链路冒烟（备赛 → 竞技场 SSE → 验证）
 scripts/ui-smoke.js         集成 UI 冒烟（headless Edge + CDP；同时产出 docs/screenshots）
+workbench/                  终端备赛工作台（不依赖 Web 服务）
+  cli.js                    入口：交互菜单 / 单条命令；--mock 离线演示；--json 机器可读
+  lib/runtime.js            编排：备赛服务 + 辩论引擎 + 本地状态/模拟辩论/复盘笔记
+  lib/render.js             终端渲染（引导/提纲/资料/开赛/验证/复盘）
+  lib/commands.js           命令实现（CLI 与交互菜单共用）
+  lib/repl.js               数字菜单（跟随引导走下一步）
+  dsh-skill/debate-workbench/SKILL.md  DSH 技能（复制到 ~/.agents/skills/ 后可在 DSH 中调用）
+  test/                     node:test 测试（mock 全流程、CLI 参数、边界、解耦）
+  README.md                 命令速查、模拟开赛说明、数据位置、与 Web 版关系
 docs/                       架构、培训验证、会议元数据+逐字稿摘要、校准规格、开发契约、界面截图
 ```
 
@@ -116,6 +136,7 @@ cd frontend && npm run dev         # http://localhost:5173
 
 ```bash
 cd backend && npm test        # 53 个测试
+node --test workbench/test/workbench.test.js   # 终端工作台测试（mock 全流程/CLI/边界/解耦；不联网）
 node scripts/e2e-smoke.js     # 需先启动 npm run dev:mock；80 项断言（备赛→开赛→SSE→验证闭环）
 node scripts/ui-smoke.js      # 需先启动 dev:mock + 前端 dev；headless Edge + CDP；36 项断言 + 截图
 node scripts/real-run.js      # 需带真实 Key 启动后端；真实模型全流程演练（产出 docs/real-run/）
@@ -126,6 +147,7 @@ cd frontend && npm run build  # 生产构建
 - 实时房间：创建/鉴权/SSE 快照与重连（含发言中途 live 恢复）、聊天/应援/投票、主持控制与冲突、出错恢复、旧 SSE 兼容、惰性建房、清理；
 - 备赛模块（v2 校准）：房间/邀请码/权限、共享资料去重/核实/点赞/评论/删除、5 维 guide 精确评分、8 步与培训新字段（逻辑链/数据对冲/摸打结堵/底线让步/辩位分工/模考）对 framework/clash/drill 的精确影响、提纲生成与失败保留、**模型输出被截断（finish_reason=length）的自动重试与明确报错**、检索建议三类 query、一键检索（注入假搜索）、验证 8 指标精确断言（含 mechanismCoverage 与新权重）、**匹配时剔除辩题词与虚词 bigram**、导出新小节、旧数据兼容、持久化与损坏容错、mock 分支、解耦红线；
 - 原有：流式 tool_calls 拼接、工具结果回传、步数限制、容错、搜索次数上限、BM25、引用校验、研究 Agent 丢弃无来源材料、旧接口端到端。
+- 终端工作台（`workbench/test/workbench.test.js`）：mock 全流程闭环（建房间→提纲→检索建议→检索/手动资料/去重/核实/关联/点赞/评论→模拟开赛 2/4/8 轮→培训验证→复盘/环比/笔记→导出）、轮次预设解析、CLI 帮助/JSON/参数解析（布尔开关不吞值）、房间序号/ID/邀请码切换与 `--room` 临时覆盖、边界错误提示、解耦检查（`prep/**` 不引用 debateEngine/realtime/workbench）。
 
 ## 已知局限
 
@@ -138,3 +160,4 @@ cd frontend && npm run build  # 生产构建
 - 联网搜索只用引擎摘要，不抓网页全文；BM25 是词面匹配；引用校验只确认编号存在，不确认语义一致。
 - 实时延迟与观看时长未做系统埋点；聊天不持久化（仅当前房间最近 100 条）。
 - 模考计划为清单/检查点，不含自动计时与录音复盘。
+- 终端工作台：单进程本地读写，无跨进程锁（与 Web 版同时写同一份 `prep-state.json` 时以最后一次保存为准）；模拟开赛为顺序发言，不含真实计时/自由辩抢麦与人工评委打分（仍用验证报告 + 人工 rubric）；DSH 技能需手动复制到 `~/.agents/skills/debate-workbench/`（未做成 DSH 插件）；真实模型 Key 兜底读取本机 hermes 配置（只读、不落盘），换机器需自行配置 `OPENAI_API_KEY` 或 `backend/.env`。
