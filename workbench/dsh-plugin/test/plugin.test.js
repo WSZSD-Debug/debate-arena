@@ -33,7 +33,10 @@ import {
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const PKG_ROOT = path.resolve(HERE, '..');
-const REPO_ROOT = path.resolve(PKG_ROOT, '..', '..');
+// 支持独立插件仓库测试：未设置环境变量时按默认相对位置回退；设了环境变量若不存在则跳过真子进程测试。
+const CANDIDATE_REPO = process.env.DEBATE_ARENA_ROOT || path.resolve(PKG_ROOT, '..', '..');
+const HAS_CLI = existsSync(path.join(CANDIDATE_REPO, 'workbench', 'cli.js'));
+const REPO_ROOT = CANDIDATE_REPO;
 
 /** 构造一个只记录注册项的桩 ctx。 */
 function makeStubCtx() {
@@ -163,8 +166,10 @@ test('参数规范化：数组/字符串、容忍 node 与 workbench/cli.js 前�
 });
 
 test('仓库定位：显式配置 / 环境变量 / 相对包位置；找不到时报中文错误', () => {
-  assert.equal(resolveRepoRoot({ repoRoot: REPO_ROOT }).repoRoot, REPO_ROOT);
-  assert.equal(resolveRepoRoot({ env: { DEBATE_ARENA_ROOT: REPO_ROOT }, pkgRoot: PKG_ROOT }).repoRoot, REPO_ROOT);
+  if (HAS_CLI) {
+    assert.equal(resolveRepoRoot({ repoRoot: REPO_ROOT }).repoRoot, REPO_ROOT);
+    assert.equal(resolveRepoRoot({ env: { DEBATE_ARENA_ROOT: REPO_ROOT }, pkgRoot: PKG_ROOT }).repoRoot, REPO_ROOT);
+  }
   // 只给包目录（假设已链接到别处）时无法定位仓库 → 报错并列出候选
   const fakePkg = mkdtempSync(path.join(os.tmpdir(), 'wb-fake-pkg-'));
   assert.throws(
