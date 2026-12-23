@@ -17,7 +17,7 @@ import { fileURLToPath } from 'node:url';
 
 /** 模型工具/斜杠命令名（与现有 DSH 工具、命令无重名）。 */
 export const TOOL_NAME = 'debate_workbench';
-export const COMMAND_NAME = 'workbench';
+export const COMMAND_NAME = 'wb';
 /** 内嵌技能名：与仓库 `workbench/dsh-skill/debate-workbench` 一致。 */
 export const SKILL_NAME = 'debate-workbench';
 
@@ -404,13 +404,14 @@ export function buildToolDefinition({ repoRoot, pkgRoot = PKG_ROOT } = {}) {
 }
 
 /**
- * 构造 `/workbench` 斜杠命令定义（ctx.commands.register 契约）。
+ * 构造 `/wb` 斜杠命令定义（ctx.commands.register 契约）。
  * 默认执行 `status`；参数按 shell 规则拆分，原样交给工作台 CLI（`--mock`/`--room` 等全局选项均可用）。
+ * 该命令由 Host 根上下文全局注册，同时供客户端 `/workbench` 动作菜单调用。
  */
 export function buildCommandDefinition({ repoRoot, pkgRoot = PKG_ROOT, maxOutputChars = MAX_COMMAND_OUTPUT_CHARS } = {}) {
   return {
-    name: COMMAND_NAME,
-    description: '运行 debate-arena 终端备赛工作台（默认 status；参数同 workbench CLI，如 /workbench guide、/workbench --mock debate run --preset quick）',
+    name: 'wb',
+    description: '辩论备赛工作台（默认 status；参数同 workbench CLI，如 /wb guide、/wb --mock debate run --preset quick）',
     input: { hint: '[工作台参数，如 guide / outline generate / --mock debate run --preset quick]' },
     async handler(invocation) {
       const raw = String(invocation?.rawInput ?? '').trim();

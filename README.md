@@ -19,7 +19,7 @@
 > ```
 > 完整命令速查、数据位置与模拟开赛说明见 [`workbench/README.md`](workbench/README.md)。
 >
-> **在 DSH 里用（推荐）**：把 `workbench/dsh-plugin/` 用 DSH 的 **插件 → 添加插件** 安装（或让 Agent 调 `plugin_manager` 的 `install_bundle`），然后在会话里用工具 `debate_workbench`、命令 `/workbench` 或技能 `/debate-workbench`。安装与边界见 [`workbench/dsh-plugin/README.md`](workbench/dsh-plugin/README.md)。
+> **在 DSH 里用（推荐）**：把 `workbench/dsh-plugin/` 用 DSH 的 **插件 → 添加插件** 安装（或让 Agent 调 `plugin_manager` 的 `install_bundle`），然后在会话输入框用 `/workbench` 动作菜单、`/wb` 参数命令、`/debate-workbench` 技能或工具 `debate_workbench`。安装与边界见 [`workbench/dsh-plugin/README.md`](workbench/dsh-plugin/README.md)，插件独立仓库见 `https://github.com/WSZSD-Debug/dsh-debate-workbench`。
 
 技术栈：Node.js · Express · React · Vite · OpenAI 兼容 API（默认 DeepSeek）· SSE（Web 版）；终端工作台仅需 Node.js
 

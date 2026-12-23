@@ -14,7 +14,7 @@ description: "在终端/DSH 里使用 AI 辩论竞技场的「终端备赛工作
 ## 在 DSH 里怎么调用
 
 - 安装了 `dsh-debate-workbench` 插件时（本仓库 `workbench/dsh-plugin/`），优先用模型工具 `debate_workbench`：参数 `args` 就是工作台 CLI 参数数组（不要带 `node workbench/cli.js`），例如 `["status"]`、`["guide"]`、`["outline","generate"]`、`["materials","add","--title","…","--content","…","--url","https://…","--need","1","--verified","--cred","high"]`、`["debate","run","--preset","quick"]`、`["validate"]`、`["review"]`。可选 `mock:true`（离线演示，秒回）、`room:"<房间ID|邀请码>"`（临时指定房间，不改当前房间）。工具返回工作台文本输出；拿不到工具时再用下面的 shell 命令。
-- 用户可以直接输入 `/debate-workbench` 让 DSH 把本技能注入本轮对话；也可以输入 `/workbench [参数]` 直接运行工作台命令（默认 `status`），如 `/workbench guide`、`/workbench --mock debate run --preset quick`。
+- 用户可以直接输入 `/debate-workbench` 让 DSH 把本技能注入本轮对话；也可以在输入框输入 `/workbench`（斜杠菜单里显示中文标题「辩论备赛」）点开动作面板，一键执行查看总览 / 智能引导 / 生成提纲 / 生成检索建议 / 模拟开赛（快速/标准/全真）/ 培训验证 / 复盘 / 导出等常用步骤；要传任意命令参数时输入 `/wb [参数]`（默认 `status`），如 `/wb guide`、`/wb --mock debate run --preset quick`。
 - 没装插件、或在普通终端里：在 `debate-arena` 仓库根目录运行下面的 `node workbench/cli.js ...` 命令。
 - 无论走哪种入口，命令都在仓库根目录执行（判定依据：存在 `workbench/cli.js`）；工具默认 10 分钟超时，生成/开赛超过 2 分钟时提醒用户可以等待或改用 `--mock` 先走通流程。
 

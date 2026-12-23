@@ -3,11 +3,11 @@
  *
  * 把 debate-arena 的「终端备赛工作台」接入 DeepSeek-Harness：
  *   - 模型工具 `debate_workbench`：执行工作台命令（status / guide / outline / materials / debate / validate / review …）；
- *   - 斜杠命令 `/workbench`：用户直接运行工作台命令（默认 status）；
+ *   - 斜杠命令 `/workbench`（客户端 contribution，中文标题「辩论备赛」+ 动作菜单）与 `/wb`（Host 命令，传任意参数）；
  *   - 技能 `debate-workbench`：一步步备赛的操作说明（内嵌于插件包 `skills/debate-workbench/SKILL.md`）。
  *
  * 工作台本体仍是 `debate-arena/workbench/cli.js`（单进程 Node CLI，不启动网站/Web 服务）。
- * 插件只做定位仓库 + 启动子进程 + 输出裁剪 + 三处注册；不读取、不缓存、不打印任何模型 Key。
+ * 插件只做定位仓库 + 启动子进程 + 输出裁剪 + 各入口注册；不读取、不缓存、不打印任何模型 Key。
  *
  * @module dsh-debate-workbench
  */
@@ -27,11 +27,14 @@ import {
 /** Cordis 插件名（诊断用）。 */
 export const name = 'dsh-debate-workbench';
 /**
- * 必需服务：tools（注册模型工具）与 skills（注册内嵌技能）。
- * commands / systemPrompt 是可选能力，在 apply 内用 ctx.inject 局部读取并明确降级
- * （例如无 UI 命令适配器的 surface 不会注册斜杠命令）。
+ * 必需服务：tools（模型工具）、skills（内嵌技能）、commands（全局 Host 命令 /wb）。
+ * commands 必须放在顶层 inject 并直接用 ctx.commands.register 注册，才落在全局命令目录，
+ * 让每个会话的 `/` 命令目录都可见（通过 ctx.inject 子作用域注册不会进入会话全局目录）。
  */
-export const inject = ['tools', 'skills'];
+export const inject = ['tools', 'skills', 'commands'];
+
+/** 参数透传 Host 命令名（短命令，避免与客户端 contribution `workbench` 重名冲突）。 */
+export const ARG_COMMAND_NAME = 'wb';
 
 const SECTION_NAME = 'tool:debate_workbench';
 const SECTION_ORDER = 2450; // 紧跟内置工具说明之后
@@ -98,14 +101,12 @@ export function apply(ctx, config = {}) {
     });
   }, 'dsh-debate-workbench: skill');
 
-  // 3) 斜杠命令 /workbench（仅在有命令适配器的 surface 生效）
+  // 3) Host 斜杠命令 /wb（全局注册，进入所有会话的 / 命令目录；支持任意参数透传）
   if (cfg.enableCommand !== false) {
-    ctx.inject(['commands'], (cmdCtx) => {
-      cmdCtx.effect(
-        () => cmdCtx.commands.register(buildCommandDefinition({ repoRoot: cfg.repoRoot, pkgRoot: PKG_ROOT })),
-        'dsh-debate-workbench: command',
-      );
-    });
+    ctx.effect(
+      () => ctx.commands.register(buildCommandDefinition({ repoRoot: cfg.repoRoot, pkgRoot: PKG_ROOT })),
+      'dsh-debate-workbench: command',
+    );
   }
 
   // 4) 系统提示路由段（可选）

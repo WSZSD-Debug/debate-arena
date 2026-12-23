@@ -81,6 +81,9 @@ test('包清单：bundle patch、导出、files 与展示元数据存在且合�
   assert.equal(pkg.type, 'module');
   assert.equal(pkg.dsh.bundle.patch, './cordis.patch.yml');
   assert.equal(pkg.exports['.'], './index.js');
+  assert.equal(pkg.exports['./client'], './lib/client.js');
+  assert.equal(pkg.dsh.client.platform, 'web');
+  assert.ok(pkg.dsh.client.inject.includes('@deepseek-ai/dsh-client-ui-input-trigger'));
   assert.equal(pkg.exports['./icon'], './icon.svg');
   assert.equal(pkg.exports['./locale/*.json'], './locale/*.json');
   // patch 插入行 id 唯一，name 与包名一致
@@ -125,7 +128,9 @@ test('内嵌技能：frontmatter、名称、说明、正文与入口文档一致
   assert.ok(skill.description.includes('终端') || skill.description.includes('workbench'));
   assert.ok(skill.description.length > 50);
   assert.ok(skill.content.includes('debate_workbench'), '技能应说明模型工具入口');
-  assert.ok(skill.content.includes('/workbench'), '技能应说明斜杠命令入口');
+  assert.ok(skill.content.includes('/wb'), '技能应说明参数命令 /wb 入口');
+  assert.ok(skill.content.includes('/workbench'), '技能应说明 /workbench 菜单入口');
+  assert.ok(skill.content.includes('/debate-workbench'), '技能应说明 /debate-workbench 注入');
   assert.ok(skill.content.includes('/debate-workbench'), '技能应说明 /debate-workbench 注入');
   assert.ok(!/^---/m.test(skill.content), '正文不应再带 frontmatter');
   // parseFrontmatter 支持单引号/普通纯量
@@ -180,11 +185,11 @@ test('截断：超长输出保留头尾并明确标注省略字符数', () => {
   assert.ok(long.text.endsWith('zzz'));
 });
 
-test('apply：注册工具 debate_workbench、技能 debate-workbench、命令 /workbench 与提示段', () => {
+test('apply：注册工具 debate_workbench、技能 debate-workbench、全局命令 /wb 与提示段', () => {
   const { ctx, state, injects } = makeStubCtx();
   plugin.apply(ctx, { repoRoot: REPO_ROOT });
   assert.equal(plugin.name, 'dsh-debate-workbench');
-  assert.deepEqual(plugin.inject, ['tools', 'skills']);
+  assert.deepEqual(plugin.inject, ['tools', 'skills', 'commands']);
   assert.equal(state.tools.length, 1);
   assert.equal(state.tools[0].name, TOOL_NAME);
   assert.equal(state.tools[0].name, 'debate_workbench');
@@ -202,13 +207,15 @@ test('apply：注册工具 debate_workbench、技能 debate-workbench、命令 /
   assert.ok(s.content.length > 500);
   assert.equal(state.commands.length, 1);
   assert.equal(state.commands[0].name, COMMAND_NAME);
-  assert.equal(state.commands[0].name, 'workbench');
+  assert.equal(state.commands[0].name, 'wb');
+  assert.equal(plugin.ARG_COMMAND_NAME, 'wb');
   assert.equal(typeof state.commands[0].handler, 'function');
   assert.equal(state.sections.length, 1);
   assert.match(state.sections[0].text, /debate_workbench/);
   assert.match(state.sections[0].text, /debate-workbench/);
   assert.equal(state.warnings.length, 0);
-  assert.ok(injects.some(x => x.includes('commands')));
+  // 命令直接在根 ctx.commands 注册（不经过 inject 子作用域，保证进入全局目录）
+  assert.ok(!injects.some(x => Array.isArray(x) && x.length === 1 && x[0] === 'commands'));
   assert.ok(injects.some(x => x.includes('systemPrompt')));
   // 释放：effect disposer 会注销注册
   for (const e of state.effects) e.dispose();
@@ -312,10 +319,10 @@ test('工具超时与取消：会终止子进程并返回明确原因', async ()
   assert.match(r2.output, /取消|超时/);
 });
 
-test('命令 handler：/workbench 空输入默认 status；非零退出 → error；式样受 DSH 契约约束', async () => {
+test('命令 handler：/wb 空输入默认 status；非零退出 → error；式样受 DSH 契约约束', async () => {
   await withTempEnv(async () => {
     const def = buildCommandDefinition({ repoRoot: REPO_ROOT });
-    assert.equal(def.name, 'workbench');
+    assert.equal(def.name, 'wb');
     assert.equal(def.input.hint.length > 0, true);
     // 空输入 → status（临时目录无当前房间也不报错）
     const ok = await def.handler({ rawInput: '', signal: new AbortController().signal });
@@ -354,4 +361,85 @@ test('插件入口导出：name/inject/apply 与工具、命令名唯一不冲�
   const sp2 = spawnSync(process.execPath, ['--check', path.join(PKG_ROOT, 'lib', 'workbench.js')], { encoding: 'utf8' });
   assert.equal(sp2.status, 0, sp2.stderr);
   assert.ok(MAX_OUTPUT_CHARS >= 8000);
+});
+
+test('客户端半包 lib/client.js：以 window.__ModuleLoader__.load 注册，提供 /workbench 源与动作菜单', async () => {
+  const vm = await import('node:vm');
+  const code = readFileSync(path.join(PKG_ROOT, 'lib', 'client.js'), 'utf8');
+  let registeredId = null;
+  let factoryFn = null;
+  const fakeWindow = {
+    __ModuleLoader__: {
+      load({ id, factory }) { registeredId = id; factoryFn = factory; },
+    },
+  };
+  // 假 React：createElement 返回描述对象即可（不需要真渲染）
+  const fakeReact = {
+    createElement: (type, props) => ({ type, props: props || {} }),
+    useState: (init) => [init, () => {}],
+    useEffect: () => {},
+    useRef: (v) => ({ current: v }),
+  };
+  const sandbox = { window: fakeWindow, console, document: { addEventListener() {}, removeEventListener() {}, documentElement: { lang: 'zh-CN' } }, setTimeout, clearTimeout };
+  vm.createContext(sandbox);
+  vm.runInContext(code, sandbox);
+  assert.equal(registeredId, 'dsh-debate-workbench');
+  assert.equal(typeof factoryFn, 'function');
+  const exportsObj = factoryFn((name) => (name === 'react' ? fakeReact : {}));
+  assert.equal(exportsObj.name, 'dsh-debate-workbench');
+  assert.deepEqual(Array.from(exportsObj.inject), ['slots']);
+  assert.ok(exportsObj.ACTIONS.length >= 10, '应有至少 10 个常用备赛动作');
+  // filterActions 过滤中文与命令关键字
+  assert.ok(exportsObj.filterActions('提纲').every(a => (a.label + a.desc + a.args).includes('提纲') || a.label.includes('提纲')));
+  assert.equal(exportsObj.filterActions('nonexistent-xyz').length, 0);
+
+  // 模拟客户端 apply：验证 inputTriggers 注册、菜单候选与 onPick 行为
+  const sources = [];
+  const overlays = [];
+  const remoteCalls = [];
+  const ctx = {
+    inject(deps, cb) {
+      const sub = {
+        get: (k) => (k === 'inputTriggers' ? { registerSource: (s) => { sources.push(s); return () => {}; } } : undefined),
+        inputTriggers: { registerSource: (s) => { sources.push(s); return () => {}; } },
+        remote: {
+          commands: {
+            async execute(sid, line, atts) { remoteCalls.push({ sid, line, atts }); return { ok: true, value: { result: { kind: 'success', text: 'ok' } } }; },
+          },
+        },
+        effect: (fn) => fn(),
+      };
+      return cb(sub);
+    },
+    slots: {
+      inject: (slot, cb) => {
+        cb();
+        // 直接执行注册回调
+      },
+      register: (def, Comp) => { overlays.push({ def, Comp }); return () => {}; },
+    },
+  };
+  exportsObj.apply(ctx);
+  assert.equal(sources.length, 1, '应注册一个斜杠源');
+  const src = sources[0];
+  assert.equal(src.trigger, '/');
+  assert.equal(src.name, 'workbench');
+  const cands = await src.candidates({ sessionId: 's1' }, { query: 'work', position: 'leading' });
+  assert.equal(cands.length, 1);
+  assert.equal(cands[0].name, 'workbench');
+  assert.equal(cands[0].label, '辩论备赛');
+  assert.ok(cands[0].icon, '菜单项应带图标');
+  const inline = await src.candidates({ sessionId: 's1' }, { query: 'work', position: 'inline' });
+  assert.equal(Array.isArray(inline), true);
+  assert.equal(inline.length, 0, '非行首不显示');
+  // 回车 /workbench 触发打开面板
+  const enterRes = await src.matchEnter({ sessionId: 's1' }, '/workbench');
+  assert.equal(enterRes, 'handled');
+  assert.equal(exportsObj.store.get().open, true);
+  assert.equal(exportsObj.store.get().sessionId, 's1');
+  exportsObj.store.close();
+  assert.equal(exportsObj.store.get().open, false);
+  // 非 /workbench 不拦截
+  assert.equal(await src.matchEnter({ sessionId: 's1' }, '/other'), undefined);
+  void overlays;
 });

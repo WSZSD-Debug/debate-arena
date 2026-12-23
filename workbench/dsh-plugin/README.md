@@ -1,44 +1,60 @@
 # 辩论备赛工作台（dsh-debate-workbench）
 
-在 DeepSeek-Harness 里接入 debate-arena 的终端备赛工作台：一个模型工具、一个斜杠命令、一个内嵌技能和一个插件详情页。
+在 DeepSeek-Harness 里接入 debate-arena 的终端备赛工作台：输入框斜杠菜单 `/workbench`（动作面板）与 `/wb`（参数命令）、模型工具、内嵌技能以及插件详情页。
 
 ![辩论备赛工作台：两个交错的辩论气泡与备赛笔记](preview.svg)
 
-它在 DSH 里提供三处入口，共用同一个工作台 CLI（`debate-arena/workbench/cli.js`）：
+它在 DSH 里提供这些入口，共用同一个工作台 CLI（`debate-arena/workbench/cli.js`）：
 
-- **模型工具 `debate_workbench`**：参数 `args` 是工作台 CLI 参数数组，`mock:true` 追加 `--mock` 离线演示，`room` 追加 `--room` 临时指定房间。返回工作台文本输出（超长截断并提示）。适合让模型按 `guide` 的下一步执行整个备赛流程。
-- **斜杠命令 `/workbench`**：用户直接运行工作台命令，默认 `status`。例如 `/workbench guide`、`/workbench --mock debate run --preset quick`。
-- **技能 `debate-workbench`**：一步步备赛的操作说明（第 0–8 步、常见问题、红线）；用户输入 `/debate-workbench` 可注入本轮对话，模型也可通过技能工具加载。
+- **斜杠菜单 `/workbench`**（和 `/context` 一样，在输入框输入 `/` 就能看到中文标题「辩论备赛」+ 图标）：点选或回车会弹出备赛动作面板（查看总览 / 智能引导 / 生成提纲 / 生成检索建议 / 共享资料 / 模拟开赛快速·标准·全真 / 培训验证 / 复盘 / 导出 / 环境自检），支持搜索与 ↑↓ 键，选中后直接在会话里显示「命令」结果卡片。
+- **参数斜杠命令 `/wb`**：Host 全局命令，用于传入任意工作台参数，例如 `/wb guide`、`/wb outline generate`、`/wb materials list`、`/wb --mock debate run --preset quick`（不带参数默认 `status`）。
+- **技能入口 `/debate-workbench`**：在斜杠列表里选择或手动输入 `/debate-workbench`，会把一步步备赛的完整说明注入本轮对话，Agent 会跟着带你走。
+- **模型工具 `debate_workbench`**：Agent 在对话里直接调用。参数 `args` 是工作台 CLI 参数数组，`mock:true` 追加 `--mock` 离线演示，`room` 追加 `--room` 临时指定房间。返回工作台文本输出（超长截断并提示）。
 
-数据保存在 `debate-arena/backend/data/`（房间/资料/状态/模拟辩论/验证报告），导出在 `workbench/out/`；不启动网站、不需要浏览器。
+数据保存在 `debate-arena/backend/data/`（房间/资料/状态/模拟辩论/验证报告），导出在 `workbench/out/`；执行命令本身不消耗模型 token（只有生成提纲/检索建议/模拟开赛会调用模型）。
 
 ## 安装
 
-1. 确认已安装 Node.js 22+ 并准备好 debate-arena 仓库（本插件位于 `<仓库>/workbench/dsh-plugin/`）。
-2. 在 DSH 会话中让 `plugin_manager` 执行 `install_bundle`，`target` 填该目录的**绝对路径**（或打开 **插件** 页 → **添加插件** 选择目录）。本地目录安装是链接方式，修改插件文件后重启/重载即可生效。
-3. 无需把仓库复制到别处；插件会相对自身定位仓库根目录，也可在插件行 `config.repoRoot` 或环境变量 `DEBATE_ARENA_ROOT` 显式指定。
+> 注意：本插件是 **debate-arena 终端工作台的 DSH 接入壳**，业务逻辑与数据都在 `debate-arena` 仓库里。独立使用或从 GitHub 安装时，必须先在电脑上 clone 好 `debate-arena` 仓库，并通过配置 `repoRoot`（或环境变量 `DEBATE_ARENA_ROOT`）指向它。
 
-> 也可在终端运行 `dsh plugin --profile <profile> add "<仓库>/workbench/dsh-plugin"`。首次使用会自动配置 `pnpm`，无需构建脚本。
+1. 克隆 `debate-arena` 仓库（里面有 `workbench/cli.js`），需要 Node.js 22+（DSH 自带运行时也会自动适配）。
+2. 在 DSH 里安装本插件（三选一）：
+   - **插件页安装**：DSH **插件** 页 → **添加插件** → 选择本插件目录（或填写 GitHub 仓库地址 `https://github.com/WSZSD-Debug/dsh-debate-workbench`）；
+   - **在会话里让 Agent 装**：调用 `plugin_manager` 工具，`action=install_bundle`，`target` 填插件目录绝对路径或 GitHub 仓库地址；
+   - **终端命令**：`dsh plugin --profile desktop add https://github.com/WSZSD-Debug/dsh-debate-workbench`（桌面版建议在完全退出 DSH 后执行，或直接用前两种方式）。
+3. 如果插件目录不在 `debate-arena/workbench/dsh-plugin/` 里面，必须告诉插件 `debate-arena` 仓库在哪：
+   - 方法 A：在 profile 的 `cordis.patch.yml` 中给插件行加 `config.repoRoot`：
+
+     ```yaml
+     - id: debate-workbench
+       name: dsh-debate-workbench
+       config:
+         repoRoot: 'E:/你的路径/debate-arena'
+     ```
+
+   - 方法 B：设置环境变量 `DEBATE_ARENA_ROOT` 指向仓库根目录。
+4. 安装/更新后，在 **插件** 页把 `dsh-debate-workbench` **关闭再开启一次**（或重启 DSH），即可热加载 Host 命令、客户端斜杠菜单和技能，无需复制技能到 `~/.agents/skills/`。
 
 ## 常见使用方式
 
-先看状态，再跟着引导一步步走：
+1. 在输入框输入 `/workbench`（或只输入 `/` 然后在列表里找「辩论备赛」），回车或点选，弹出动作菜单 → 选「智能引导 guide」看看当前房间下一步该做什么。
+2. 常用固定操作直接在面板里点；临时想加资料、换房间、切持方等需要带参数的操作，用 `/wb`：
 
-```text
-/workbench                     # status：当前房间、进度、下一步
-/workbench guide               # 5 维得分、8 步进度、建议下一步
-/workbench outline generate    # 真实模型，约 30–120 秒
-/workbench suggestions generate
-/workbench materials add --title "…" --content "…" --url "https://…" --need 1 --verified --cred high
-/workbench debate run --preset quick   # 先用 2 轮快速验证
-/workbench validate
-/workbench review
-```
+   ```text
+   /wb status
+   /wb guide
+   /wb room create "AI陪伴能缓解年轻人孤独" --side affirmative --format 华辩
+   /wb materials add --title "第55次CNNIC报告" --content "摘录（引用前核对原文）" --url "https://www.cnnic.net.cn/" --type 统计数据 --need 1 --verified --cred high
+   /wb debate run --preset quick
+   /wb validate
+   /wb review
+   ```
 
-- 没有模型 Key、或想先熟悉流程：工具传 `mock:true`，或命令加 `--mock`（离线演示，假模型+假搜索，秒回；发言与提纲是演示内容，并故意带一个编造引用用于展示校验）。
-- 真实模型生成提纲/开赛需要 30–120 秒；工具默认超时 10 分钟，超时会终止并把原因写进输出。
-- 房间：`status` / `room list` 查看，`room create "辩题" --side affirmative --format 华辩` 新建，`room use <序号|ID|邀请码>` 切换；`room` 参数（或 `--room`）只临时指定，不改当前房间。
-- 工作台 CLI 完整命令见 `workbench/README.md`；技能说明见 `skills/debate-workbench/SKILL.md`。
+3. 想一步步聊下来（例如让 AI 帮你打磨提纲、解释报告），直接输入 `/debate-workbench` 注入技能说明，或直接跟 Agent 说「用终端备赛工作台带我走一遍流程」。
+
+- 没有模型 Key、或想先熟悉流程：命令加 `--mock`（如 `/wb --mock debate run --preset quick`），或让 Agent 调用工具时传 `mock:true`（离线演示，假模型+假搜索，秒回；演示发言故意带一个编造引用用于展示校验）。
+- 真实模型生成提纲/开赛需要 30–120 秒；默认超时 10 分钟，超时会终止并把原因写进输出。
+- 房间：`room list` 查看，`room use <序号|ID|邀请码>` 切换；`/wb --room <ID|邀请码> <子命令>` 只临时指定，不改当前房间。
 
 ## 依赖与边界
 
