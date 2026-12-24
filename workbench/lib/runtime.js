@@ -583,7 +583,9 @@ function createWorkbench(opts = {}) {
   function saveDebate(stateObj) {
     ensureDir(debatesDir);
     const file = debateFile(stateObj.id);
-    fs.writeFileSync(file, JSON.stringify(stateObj, null, 2), 'utf8');
+    const tmp = `${file}.${process.pid}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(stateObj, null, 2), 'utf8');
+    fs.renameSync(tmp, file);
     return file;
   }
 

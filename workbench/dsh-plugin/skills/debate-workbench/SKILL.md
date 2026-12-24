@@ -14,7 +14,10 @@ description: "在终端/DSH 里使用 AI 辩论竞技场的「终端备赛工作
 ## 在 DSH 里怎么调用
 
 - 安装了 `dsh-debate-workbench` 插件时（本仓库 `workbench/dsh-plugin/`），优先用模型工具 `debate_workbench`：参数 `args` 就是工作台 CLI 参数数组（不要带 `node workbench/cli.js`），例如 `["status"]`、`["guide"]`、`["outline","generate"]`、`["materials","add","--title","…","--content","…","--url","https://…","--need","1","--verified","--cred","high"]`、`["debate","run","--preset","quick"]`、`["validate"]`、`["review"]`。可选 `mock:true`（离线演示，秒回）、`room:"<房间ID|邀请码>"`（临时指定房间，不改当前房间）。工具返回工作台文本输出；拿不到工具时再用下面的 shell 命令。
-- 用户可以直接输入 `/debate-workbench` 让 DSH 把本技能注入本轮对话；也可以在输入框输入 `/workbench`（斜杠菜单里显示中文标题「辩论备赛」）在斜杠列表里选择总览 / 智能引导 / 生成提纲 / 生成检索建议 / 模拟开赛 / 培训验证 / 复盘 / 导出等常用动作（自动填入对应 `/wb` 命令，回车执行）；要传任意命令参数时输入 `/wb [参数]`（默认 `status`），如 `/wb guide`、`/wb --mock debate run --preset quick`。
+- 用户有两种可视/指令入口：
+  1. 点击 DSH **左侧栏的「辩论备赛」图标**打开备赛主面板（可新建/切换房间、查看五维得分与建议下一步、生成提纲、管理资料、模拟开赛、验证复盘，以及「让 AI 帮我推进」把状态发给当前会话）；
+  2. 手动输入 `/wb [参数]`（默认 `status`）直接执行单条工作台命令并在会话里出命令卡片，如 `/wb guide`、`/wb --mock debate run --preset quick`；
+  3. 输入 `/debate-workbench` 把本技能说明注入当前对话，由你（Agent）用 `debate_workbench` 工具一步步带用户完成。
 - 没装插件、或在普通终端里：在 `debate-arena` 仓库根目录运行下面的 `node workbench/cli.js ...` 命令。
 - 无论走哪种入口，命令都在仓库根目录执行（判定依据：存在 `workbench/cli.js`）；工具默认 10 分钟超时，生成/开赛超过 2 分钟时提醒用户可以等待或改用 `--mock` 先走通流程。
 
@@ -39,7 +42,7 @@ node workbench/cli.js room show
 ```
 
 - `room create` 会自动把新房间设为当前房间。`--side` 取 `affirmative|negative|both`，`--format` 取 `华辩|新国辩|奥瑞冈|其他`，`--type` 取 `auto|value|policy`。
-- 已有房间直接 `room use <序号>` 或 `room use <邀请码>`。默认身份为 `m_workbench`（昵称姜霖钢）；可用 `WORKBENCH_MEMBER_ID` / `WORKBENCH_MEMBER_NAME` 覆盖。旧 Web 版房间若成员 ID 不同，工作台会自动取房间首位成员作为当前身份。
+- 已有房间直接 `room use <序号>` 或 `room use <邀请码>`。默认身份为工作台成员 `m_workbench`；可用 `WORKBENCH_MEMBER_ID` / `WORKBENCH_MEMBER_NAME` 环境变量覆盖。旧 Web 版房间若成员 ID 不同，工作台会自动取房间首位成员作为当前身份。
 - 需要临时在别的房间操作而不改当前房间：全局 `--room <房间ID|邀请码>`（放在命令前后均可）。
 
 ## 第 2 步：看智能引导，决定下一步
@@ -164,7 +167,7 @@ node workbench/cli.js repl
 | 现象 | 原因与处理 |
 |---|---|
 | `还没有选择备赛房间` | 先 `room create "辩题"` 或 `room use <序号|ID|邀请码>`；也可全局 `--room` |
-| 生成报「模型调用出错 / 没有可用 API Key」 | 运行 `doctor` 看 Key 状态；可 `--mock` 演示，或配置 `OPENAI_API_KEY` / `backend/.env`；也可临时读取本机 hermes 的 `DEEPSEEK_API_KEY`（默认已兜底） |
+| 生成报「模型调用出错 / 没有可用 API Key」 | 运行 `doctor` 看 Key 状态；可 `--mock` 离线演示，或在环境变量 / `backend/.env` 配置 `OPENAI_API_KEY` / `DEEPSEEK_API_KEY` |
 | 提纲生成超时/截断 | 重试 `outline generate`；失败保留旧提纲。真实模型完整提纲约 30–120 秒 |
 | `research` 返回未检索/`searchConfigured:false` | 未配置搜索 Key：用 `materials add` 手动补资料；不要因此卡住流程 |
 | 验证报告分数很低 | 看 `review` 的「需要回补」：补资料 + 关联 `needId` + 核实 + 关联检索建议，再重开赛重验证；不要为了分数编造资料 |

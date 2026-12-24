@@ -1,7 +1,7 @@
 {
   "meta": {
-    "title": "Debate Workbench",
-    "description": "Run the debate-arena terminal workbench inside DeepSeek-Harness: topic rooms, guided prep, argument outlines, evidence suggestions and shared materials, simulated debates with citation checks, 8-metric training validation, review and Markdown export. Adds the debate_workbench model tool, the /workbench command and the debate-workbench skill; data stays in the local debate-arena repository and no web server starts. Real-model outline and debate runs take roughly 30–120 seconds; mock:true (or --mock) gives an offline demo. Outlines, retrieval suggestions and simulated speeches are drafts that need verification, never verified facts.",
+    "title": "Debate workbench",
+    "description": "Opens a Debate prep page from the left sidebar to step through topic setup, argument outlines, evidence suggestions and shared materials, simulated debates with citation checks, 8-metric training validation, review and Markdown export. Results render inside the panel with a button to hand off to your session agent. Keeps the debate_workbench model tool, /wb command and debate-workbench skill; data stays local in the debate-arena repository. Real-model runs take 30–120s; toggle Offline demo (--mock) to try the flow for free. Drafts require verification.",
     "detail": "docs/DETAIL.md"
   }
 }

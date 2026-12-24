@@ -7,7 +7,7 @@
 1. **实时对战与观战**：房间码 + 分享链接、SSE 实时直播、快照重连、主持控制、观众聊天/应援/投票、观战大厅。
 2. **辅助辩手备赛（独立模块，v2 按六场培训逐字稿校准）**：5 维智能引导（含培训技术动作卡与模考计划）、自动生成论点提纲（判准防御/逻辑链/数据对冲/摸打结堵/底线让步/辩位分工/模考）、证据检索建议（正查/反查/口径核实）、房间/队伍维度共享资料、8 指标培训验证报告。备赛模块与竞技场解耦，互不干扰；通过「用备赛资料开赛」和「培训验证」两条显式单向链路衔接。
 3. **终端备赛工作台（`workbench/`，新增，2026-12）**：不启动网站，在终端 / DSH 里从辩题出发一步步走完备赛——新建/选择房间 → 智能引导 → 生成/打磨提纲 → 证据检索建议与共享资料管理 → 用共享资料模拟开赛（模型辩手逐轮发言、引用校验）→ 培训验证 → 复盘（指标环比、低分项回补动作、笔记）与 Markdown 导出。复用同一套备赛模块与辩论引擎；`--mock` 可离线走通全流程。详见 [`workbench/README.md`](workbench/README.md)。
-4. **DSH 插件 `dsh-debate-workbench`（`workbench/dsh-plugin/`，新增，2026-12）**：把工作台封装成 DeepSeek-Harness 插件/bundle——模型工具 `debate_workbench`、斜杠命令 `/workbench`、内嵌技能 `debate-workbench`（`/debate-workbench` 注入本轮对话）和插件详情页。在 DSH 里安装后即可一步步备赛，不用记 shell 命令。详见 [`workbench/dsh-plugin/README.md`](workbench/dsh-plugin/README.md)。
+4. **DSH 插件 `dsh-debate-workbench`（`workbench/dsh-plugin/`，新增，2026-12）**：把备赛做成 DSH **左侧栏「辩论备赛」主面板**（画廊同款交互：点左栏图标切换整个中间主区域，分总览/提纲/资料/模拟开赛/验证复盘五个页签，支持离线演示开关与一键交给 Agent），另有模型工具 `debate_workbench`、`/wb` 参数命令与内嵌技能。详见 [`workbench/dsh-plugin/README.md`](workbench/dsh-plugin/README.md)。
 
 > 2026-12：Web 版（实时观战 + 网页备赛工作台）停在这里不再扩展；新需求转向终端工作台。
 >
@@ -19,7 +19,7 @@
 > ```
 > 完整命令速查、数据位置与模拟开赛说明见 [`workbench/README.md`](workbench/README.md)。
 >
-> **在 DSH 里用（推荐）**：把 `workbench/dsh-plugin/` 用 DSH 的 **插件 → 添加插件** 安装（或让 Agent 调 `plugin_manager` 的 `install_bundle`），然后在会话输入框用 `/workbench` 动作菜单、`/wb` 参数命令、`/debate-workbench` 技能或工具 `debate_workbench`。安装与边界见 [`workbench/dsh-plugin/README.md`](workbench/dsh-plugin/README.md)，插件独立仓库见 `https://github.com/WSZSD-Debug/dsh-debate-workbench`。
+> **在 DSH 里用（推荐）**：安装 `workbench/dsh-plugin/` 插件后，左栏会出现「辩论备赛」图标（与「画廊」并排），点击即打开完整的备赛主面板；同时保留工具 `debate_workbench`、命令 `/wb` 与技能 `/debate-workbench`。安装与边界见 [`workbench/dsh-plugin/README.md`](workbench/dsh-plugin/README.md)，插件独立仓库为 <https://github.com/WSZSD-Debug/dsh-debate-workbench>。
 
 技术栈：Node.js · Express · React · Vite · OpenAI 兼容 API（默认 DeepSeek）· SSE（Web 版）；终端工作台仅需 Node.js
 

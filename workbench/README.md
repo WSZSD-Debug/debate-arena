@@ -75,21 +75,21 @@ node workbench/cli.js --mock review
 ## 在 DSH（DeepSeek-Harness）中使用
 
 工作台是普通 Node CLI，DSH 的终端 / shell 工具可直接运行 `node workbench/cli.js ...`（在 `debate-arena` 目录下）。
-另外仓库自带 DSH 插件 **`dsh-debate-workbench`**（[`workbench/dsh-plugin/`](dsh-plugin/README.md)，独立仓库 [`WSZSD-Debug/dsh-debate-workbench`](https://github.com/WSZSD-Debug/dsh-debate-workbench)），把工作台接进 DSH：
+另外仓库自带 DSH 插件 **`dsh-debate-workbench`**（[`workbench/dsh-plugin/`](dsh-plugin/README.md)，独立仓库 [`WSZSD-Debug/dsh-debate-workbench`](https://github.com/WSZSD-Debug/dsh-debate-workbench)），把工作台做成 DSH 左栏主面板：
 
 | 入口 | 用法 |
 |---|---|
-| 斜杠菜单 `/workbench` | 在输入框输入 `/` 选「辩论备赛」（或输入 `/workbench` 回车），在斜杠列表里列出常用备赛动作，点选后把对应 `/wb …` 命令填入输入框，回车即执行并出结果卡片 |
-| 参数命令 `/wb` | Host 全局命令，传任意参数：`/wb`（默认 `status`）、`/wb guide`、`/wb materials list`、`/wb --mock debate run --preset quick` |
-| 技能 `/debate-workbench` | 在 `/` 列表里选择（或输入 `/debate-workbench`），注入第 0–8 步备赛说明，Agent 一步步带你做 |
-| 模型工具 `debate_workbench` | Agent 在对话里直接调用，参数 `args` 是工作台 CLI 参数数组（如 `["status"]`、`["guide"]`、`["outline","generate"]`、`["debate","run","--preset","quick"]`）；`mock:true` 离线演示，`room` 临时指定房间 |
+| **左栏「辩论备赛」主面板**（推荐） | 点左栏「辩论备赛」图标（与「画廊」并排），中间主区域直接切换成备赛面板：新建/切换房间、5 维就绪度、生成提纲、资料增删核实、模拟开赛、验证复盘与导出，并支持离线演示（`--mock`）开关与「让 AI 帮我推进」 |
+| 参数命令 `/wb` | 手输任意工作台参数：`/wb`（默认 `status`）、`/wb guide`、`/wb materials list`、`/wb --mock debate run --preset quick` |
+| 技能 `/debate-workbench` | 注入第 0–8 步备赛说明，Agent 按步骤带你做 |
+| 模型工具 `debate_workbench` | Agent 在对话里直接调用，参数 `args` 是工作台 CLI 参数数组（如 `["status"]`、`["outline","generate"]`）；`mock:true` 离线演示，`room` 临时指定房间 |
 
 安装（二选一，装到正在用的 profile，通常是 desktop）：
 
 - 打开 DSH **插件** 页 → **添加插件** → 选择本仓库 `workbench/dsh-plugin/` 目录；或
 - 在 DSH 会话里让 Agent 调 `plugin_manager`：`action=install_bundle`，`target` 填 `workbench/dsh-plugin` 的**绝对路径**（或独立仓库 URL，配 `repoRoot` 指向 `debate-arena`）。
 
-本地目录按链接方式安装，插件通过相对位置找到仓库（无需复制）；安装后无需手动复制技能到 `~/.agents/skills/`。若未立即看到 `/workbench` 菜单，在 **插件** 页把 `dsh-debate-workbench` 关闭再开启一次（或重启 DSH）即可热加载。
+本地目录按链接方式安装，插件通过相对位置找到仓库（无需复制）；安装后无需手动复制技能到 `~/.agents/skills/`。首次安装或更新后，请**完全退出并重新打开 DSH**，左栏即会出现「辩论备赛」入口。
 `--mock`（工具 `mock:true`）仍可离线走通全流程；不启动任何 Web 服务。
 
 > 不装插件也能用：在 DSH 会话里直接说「用终端备赛工作台帮我从辩题 X 走完备赛」，Agent 会按 `workbench/cli.js` 命令执行；`doctor` / `room list` / `guide` / `materials` / `review` 等不调用模型的命令随时可运行。插件只有桌面/Web 这类带 Host 与技能服务的 profile 才生效；headless profile 需自行安装。

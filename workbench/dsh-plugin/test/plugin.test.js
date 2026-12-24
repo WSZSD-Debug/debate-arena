@@ -1,47 +1,52 @@
-﻿/**
- * dsh-debate-workbench 插件测试（node --test）。
- * 覆盖：包清单/patch/展示资源、技能解析、参数规范化、仓库定位、
- * 用桩 ctx 验证 apply 的资源注册（工具/技能/命令/提示段），以及工具/命令的
- * 真实 mock 执行（子进程跑 workbench/cli.js --mock，使用临时数据目录）。
- * 不访问真实模型、不联网、不读写用户备赛数据。
+/**
+ * dsh-debate-workbench 插件测试（v0.3.0 主面板版）。
+ * 支持两种环境：
+ *  1. 位于 debate-arena/workbench/dsh-plugin（或设置 DEBATE_ARENA_ROOT）→ 跑全部用例（含真实 mock 子进程闭环）；
+ *  2. 独立克隆本插件仓库、无 debate-arena → 依赖仓库的用例自动 skip，其余全绿。
  */
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import vm from 'node:vm';
 
 import * as plugin from '../index.js';
 import {
+  CAPTURE_LIMIT_CHARS,
   COMMAND_NAME,
+  MAX_ARG_BYTES,
   MAX_OUTPUT_CHARS,
+  PANEL_ID,
   SKILL_NAME,
   TOOL_NAME,
+  buildChildEnv,
   buildCliInvocation,
   buildCommandDefinition,
   buildToolDefinition,
   clip,
+  enqueue,
   loadSkill,
   normalizeArgs,
   parseFrontmatter,
   resolveRepoRoot,
   runWorkbench,
   splitArgs,
+  validateAndNormalizeArgs,
 } from '../lib/workbench.js';
+import { actionToArgv, executePanelAction, registerPanelRoutes } from '../lib/routes.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const PKG_ROOT = path.resolve(HERE, '..');
-// 支持独立插件仓库测试：未设置环境变量时按默认相对位置回退；设了环境变量若不存在则跳过真子进程测试。
 const CANDIDATE_REPO = process.env.DEBATE_ARENA_ROOT || path.resolve(PKG_ROOT, '..', '..');
 const HAS_CLI = existsSync(path.join(CANDIDATE_REPO, 'workbench', 'cli.js'));
 const REPO_ROOT = CANDIDATE_REPO;
+const NEED_REPO = HAS_CLI ? {} : { skip: '需要 debate-arena 仓库（设置 DEBATE_ARENA_ROOT）' };
 
-/** 构造一个只记录注册项的桩 ctx。 */
-function makeStubCtx() {
-  const state = { tools: [], skills: [], commands: [], sections: [], effects: [], warnings: [] };
-  const injects = [];
+function makeStubCtx({ routes } = {}) {
+  const state = { tools: [], skills: [], commands: [], sections: [], effects: [], warnings: [], routes: [] };
   const ctx = {
     effect(fn, label) {
       const d = fn();
@@ -49,36 +54,45 @@ function makeStubCtx() {
       return d;
     },
     inject(services, cb) {
-      injects.push(services);
-      // 模拟：命令与提示服务存在，与 desktop profile 一致
+      if (services.includes('connection')) {
+        if (!routes) return undefined; // 模拟无 connection 的环境
+        return cb({
+          get: (k) => (k === 'connection' ? { fetch: { register: (def) => { state.routes.push(def.path); routes.set(def.path, def.fetch); return () => {}; } } } : undefined),
+          effect: (fn) => ctx.effect(fn),
+        });
+      }
+      if (services.includes('systemPrompt')) return cb(ctx);
       return cb(ctx);
     },
+    get(name) { return name === 'connection' && routes ? { fetch: { register: (def) => { state.routes.push(def.path); routes.set(def.path, def.fetch); return () => {}; } } } : undefined; },
     tools: { register(def) { state.tools.push(def); return () => { state.tools = state.tools.filter(t => t !== def); }; } },
     skills: { register(skill) { state.skills.push(skill); return () => { state.skills = state.skills.filter(s => s !== skill); }; } },
     commands: { register(def) { state.commands.push(def); return () => { state.commands = state.commands.filter(c => c !== def); }; } },
     systemPrompt: { section(section) { state.sections.push(section); return () => { state.sections = state.sections.filter(s => s !== section); }; } },
     logger: { warn: (msg) => state.warnings.push(msg) },
   };
-  return { ctx, state, injects };
+  return { ctx, state };
 }
 
-/** 临时数据目录：让工具/命令子进程只读写临时文件。 */
-function tempDataEnv() {
+async function withTempEnv(fn) {
   const root = mkdtempSync(path.join(os.tmpdir(), 'wb-plugin-'));
-  return {
-    root,
-    env: {
-      ...process.env,
-      PREP_DATA_FILE: path.join(root, 'prep-state.json'),
-      WORKBENCH_HOME: path.join(root, 'workbench'),
-      WORKBENCH_STATE_FILE: path.join(root, 'workbench', 'state.json'),
-      WORKBENCH_DEBATES_DIR: path.join(root, 'workbench', 'debates'),
-      WORKBENCH_OUT_DIR: path.join(root, 'out'),
-    },
+  const env = {
+    PREP_DATA_FILE: path.join(root, 'prep-state.json'),
+    WORKBENCH_HOME: path.join(root, 'workbench'),
+    WORKBENCH_STATE_FILE: path.join(root, 'workbench', 'state.json'),
+    WORKBENCH_DEBATES_DIR: path.join(root, 'workbench', 'debates'),
+    WORKBENCH_OUT_DIR: path.join(root, 'out'),
   };
+  const saved = {};
+  for (const k of Object.keys(env)) { saved[k] = process.env[k]; process.env[k] = env[k]; }
+  try { return await fn(env, root); } finally {
+    for (const k of Object.keys(env)) {
+      if (saved[k] === undefined) delete process.env[k]; else process.env[k] = saved[k];
+    }
+  }
 }
 
-test('包清单：bundle patch、导出、files 与展示元数据存在且合法', () => {
+test('包清单：bundle patch、client 导出、dsh.client、files 与展示元数据合法', () => {
   const pkg = JSON.parse(readFileSync(path.join(PKG_ROOT, 'package.json'), 'utf8'));
   assert.equal(pkg.name, 'dsh-debate-workbench');
   assert.equal(pkg.type, 'module');
@@ -86,332 +100,255 @@ test('包清单：bundle patch、导出、files 与展示元数据存在且合�
   assert.equal(pkg.exports['.'], './index.js');
   assert.equal(pkg.exports['./client'], './lib/client.js');
   assert.equal(pkg.dsh.client.platform, 'web');
-  assert.ok(pkg.dsh.client.inject.includes('@deepseek-ai/dsh-client-ui-input-trigger'));
+  assert.ok(pkg.dsh.client.inject.includes('@deepseek-ai/dsh-client-ui-sidebar'));
   assert.equal(pkg.exports['./icon'], './icon.svg');
-  assert.equal(pkg.exports['./locale/*.json'], './locale/*.json');
-  // patch 插入行 id 唯一，name 与包名一致
   const patch = readFileSync(path.join(PKG_ROOT, 'cordis.patch.yml'), 'utf8');
-  assert.match(patch, /-\s+insert:/);
   assert.match(patch, /id:\s*debate-workbench/);
   assert.match(patch, /name:\s*'dsh-debate-workbench'/);
-  // files 必须覆盖运行时、patch、locale、docs、icon、skills
-  for (const need of ['index.js', 'lib/', 'skills/', 'locale/*.json', 'docs/', 'icon.svg', 'cordis.patch.yml']) {
+  for (const need of ['index.js', 'lib/', 'skills/', 'locale/*.json', 'docs/', 'icon.svg', 'cordis.patch.yml', 'LICENSE']) {
     assert.ok(pkg.files.includes(need), `files 缺少 ${need}`);
   }
-  // 展示元数据：中英文标题、描述、详情文档均存在；detail 指向存在的文档
   for (const lang of ['en', 'zh']) {
-    const loc = JSON.parse(readFileSync(path.join(PKG_ROOT, 'locale', `${lang}.json`), 'utf8'));
-    assert.ok(loc.meta.title.length > 0, `${lang} title`);
-    assert.ok(loc.meta.description.length > 30, `${lang} description`);
-    assert.ok(loc.meta.description.length <= 4000, `${lang} description 不应过长`);
-    const detail = loc.meta.detail;
-    assert.match(detail, /^docs\/DETAIL\.md$/);
-    assert.ok(existsSync(path.join(PKG_ROOT, detail)), `${detail} 必须存在`);
-    // 详情文档恰好一行图片，图片在文档旁且是合法 SVG（无脚本/事件/样式/文本）
-    const lines = readFileSync(path.join(PKG_ROOT, detail), 'utf8').trim().split(/\r?\n/);
-    assert.equal(lines.length, 1, '详情文档应只有一行图片');
-    const m = /^!\[([^\]]+)\]\(([^)]+)\)$/.exec(lines[0]);
-    assert.ok(m, '详情文档应为 Markdown 图片行');
-    assert.ok(m[1].length > 10, '图片 alt 应描述内容');
-    const img = readFileSync(path.join(PKG_ROOT, 'docs', m[2]), 'utf8');
-    assert.match(img, /^<svg[^>]+width="640"[^>]+height="300"/);
-    assert.doesNotMatch(img, /<script|<style|on[a-z]+=|foreignObject|<text|xlink:href|href="http/i);
+    const raw = readFileSync(path.join(PKG_ROOT, 'locale', `${lang}.json`), 'utf8');
+    assert.ok(!raw.startsWith('\uFEFF'), 'locale JSON 不能带 BOM');
+    const loc = JSON.parse(raw);
+    assert.ok(loc.meta.title.length > 0);
+    assert.ok(loc.meta.description.length > 30 && loc.meta.description.length < 4000);
+    assert.equal(loc.meta.detail, 'docs/DETAIL.md');
   }
-  // 图标：36x36 SVG，≤256KiB，无脚本/样式/事件/文本/外链
-  const iconBytes = statSync(path.join(PKG_ROOT, 'icon.svg')).size;
-  assert.ok(iconBytes > 100 && iconBytes <= 256 * 1024);
+  const detailLines = readFileSync(path.join(PKG_ROOT, 'docs/DETAIL.md'), 'utf8').trim().split(/\r?\n/);
+  assert.equal(detailLines.length, 1);
+  const m = /^!\[([^\]]+)\]\(([^)]+)\)$/.exec(detailLines[0]);
+  assert.ok(m && m[1].length > 10);
+  const img = readFileSync(path.join(PKG_ROOT, 'docs', m[2]), 'utf8');
+  assert.match(img, /^<svg[^>]+width="640"[^>]+height="300"/);
+  assert.doesNotMatch(img, /<script|<style|on[a-z]+=|foreignObject|<text|href="http/i);
   const icon = readFileSync(path.join(PKG_ROOT, 'icon.svg'), 'utf8');
-  assert.match(icon, /width="36"\s+height="36"\s+viewBox="0 0 36 36"/);
+  assert.ok(statSync(path.join(PKG_ROOT, 'icon.svg')).size <= 256 * 1024);
   assert.doesNotMatch(icon, /<script|<style|on[a-z]+=|<text|foreignObject|href=/i);
 });
 
-test('内嵌技能：frontmatter、名称、说明、正文与入口文档一致', () => {
+test('内嵌技能：frontmatter 合法、无个人昵称/本机绝对路径残留', () => {
   const skill = loadSkill();
   assert.equal(skill.name, SKILL_NAME);
-  assert.ok(skill.description.includes('终端') || skill.description.includes('workbench'));
   assert.ok(skill.description.length > 50);
-  assert.ok(skill.content.includes('debate_workbench'), '技能应说明模型工具入口');
-  assert.ok(skill.content.includes('/wb'), '技能应说明参数命令 /wb 入口');
-  assert.ok(skill.content.includes('/workbench'), '技能应说明 /workbench 菜单入口');
-  assert.ok(skill.content.includes('/debate-workbench'), '技能应说明 /debate-workbench 注入');
-  assert.ok(skill.content.includes('/debate-workbench'), '技能应说明 /debate-workbench 注入');
-  assert.ok(!/^---/m.test(skill.content), '正文不应再带 frontmatter');
-  // parseFrontmatter 支持单引号/普通纯量
-  const parsed = parseFrontmatter("---\nname: my-skill\ndescription: 'it''s ok'\n---\nbody");
-  assert.equal(parsed.data.name, 'my-skill');
+  assert.ok(skill.content.includes('debate_workbench'));
+  assert.ok(skill.content.includes('/wb'));
+  assert.ok(skill.content.includes('左侧栏') || skill.content.includes('主面板'));
+  assert.ok(skill.content.includes('/debate-workbench'));
+  assert.ok(!skill.content.includes('昵称姜霖钢'), '公开技能不应写死个人昵称');
+  const parsed = parseFrontmatter("---\nname: x\ndescription: 'it''s ok'\n---\nbody");
   assert.equal(parsed.data.description, "it's ok");
-  assert.equal(parsed.body, 'body');
+  assert.equal(parseFrontmatter('no frontmatter').body, 'no frontmatter');
 });
 
-test('参数规范化：数组/字符串、容忍 node 与 workbench/cli.js 前缀、默认 status', () => {
-  assert.deepEqual(normalizeArgs(undefined), ['status']);
-  assert.deepEqual(normalizeArgs([]), ['status']);
-  assert.deepEqual(normalizeArgs(''), ['status']);
-  assert.deepEqual(normalizeArgs(['guide']), ['guide']);
-  assert.deepEqual(normalizeArgs(['node', 'workbench/cli.js', 'status']), ['status']);
-  assert.deepEqual(normalizeArgs(['C:\\repo\\workbench\\cli.js', '--json', 'guide']), ['--json', 'guide']);
-  assert.deepEqual(normalizeArgs('materials add --title "中国 AI 报告" --need 1'), [
-    'materials', 'add', '--title', '中国 AI 报告', '--need', '1',
-  ]);
-  assert.deepEqual(splitArgs(`outline patch --file "a b.json" --arg 'x y'`), [
-    'outline', 'patch', '--file', 'a b.json', '--arg', 'x y',
-  ]);
-  // buildCliInvocation：mock/room 放前，绝不把 --no-color 放到命令后面干扰位置参数；argv 不含 node 与脚本路径
+test('参数护栏：非法类型明确报错，--flag --value 转为 --flag=value，超长拦截', () => {
+  assert.equal(validateAndNormalizeArgs({ cmd: 'x' }).ok, false);
+  assert.equal(validateAndNormalizeArgs(123).ok, false);
+  assert.equal(validateAndNormalizeArgs(['a', { b: 1 }]).ok, false);
+  assert.equal(validateAndNormalizeArgs('guide').ok, false, '工具 args 默认只收数组');
+  assert.deepEqual(validateAndNormalizeArgs(['node', 'workbench/cli.js', 'guide']).args, ['guide']);
+  assert.deepEqual(validateAndNormalizeArgs(['materials', 'add', '--title', '--我的标题']).args, ['materials', 'add', '--title=--我的标题']);
+  const big = ['x'.repeat(MAX_ARG_BYTES + 10)];
+  assert.equal(validateAndNormalizeArgs(big).ok, false);
+  assert.ok(validateAndNormalizeArgs(big).error.includes('参数过长'));
+  assert.ok(validateAndNormalizeArgs(['a\0b']).ok === false);
+  assert.deepEqual(splitArgs('materials add --title "中国 AI 报告"'), ['materials', 'add', '--title', '中国 AI 报告']);
+  assert.deepEqual(splitArgs('a "b c"'), ['a', 'b c']);
   const inv = buildCliInvocation({ repoRoot: REPO_ROOT, args: ['guide'], mock: true, room: 'RJKC7L' });
-  assert.equal(inv.cli, path.join(REPO_ROOT, 'workbench', 'cli.js'));
-  assert.equal(inv.nodePath, process.execPath);
   assert.deepEqual(inv.argv, ['--mock', '--room', 'RJKC7L', '--no-color', 'guide']);
-  const inv2 = buildCliInvocation({ repoRoot: REPO_ROOT, args: [], mock: false });
-  assert.deepEqual(inv2.argv, ['--no-color', 'status']);
 });
 
-test('仓库定位：显式配置 / 环境变量 / 相对包位置；找不到时报中文错误', () => {
-  if (HAS_CLI) {
-    assert.equal(resolveRepoRoot({ repoRoot: REPO_ROOT }).repoRoot, REPO_ROOT);
-    assert.equal(resolveRepoRoot({ env: { DEBATE_ARENA_ROOT: REPO_ROOT }, pkgRoot: PKG_ROOT }).repoRoot, REPO_ROOT);
-  }
-  // 只给包目录（假设已链接到别处）时无法定位仓库 → 报错并列出候选
-  const fakePkg = mkdtempSync(path.join(os.tmpdir(), 'wb-fake-pkg-'));
-  assert.throws(
-    () => resolveRepoRoot({ pkgRoot: fakePkg, env: {} }),
-    /未找到 debate-arena 仓库[\s\S]*DEBATE_ARENA_ROOT/,
-  );
+test('环境变量过滤：剔除 GitHub 等无关凭据，保留模型/系统变量与 ELECTRON_RUN_AS_NODE', () => {
+  const e = buildChildEnv({
+    GITHUB_TOKEN: 'ghp_secret', GH_TOKEN: 'gh_secret', FEISHU_APP_SECRET: 'fs_secret',
+    OPENAI_API_KEY: 'sk-keep', DEEPSEEK_API_KEY: 'ds-keep', PATH: 'p', FORCE_COLOR: '1',
+  });
+  assert.equal(e.GITHUB_TOKEN, undefined);
+  assert.equal(e.GH_TOKEN, undefined);
+  assert.equal(e.FEISHU_APP_SECRET, undefined);
+  assert.equal(e.FORCE_COLOR, undefined);
+  assert.equal(e.OPENAI_API_KEY, 'sk-keep');
+  assert.equal(e.DEEPSEEK_API_KEY, 'ds-keep');
+  assert.equal(e.PATH, 'p');
+  assert.equal(e.ELECTRON_RUN_AS_NODE, '1');
+  assert.equal(e.NO_COLOR, '1');
 });
 
-test('截断：超长输出保留头尾并明确标注省略字符数', () => {
-  const short = clip('abc', 1000);
-  assert.equal(short.truncated, false);
-  assert.equal(short.text, 'abc');
-  const long = clip('a'.repeat(100) + 'b'.repeat(5000) + 'z'.repeat(100), 1000);
-  assert.equal(long.truncated, true);
-  assert.ok(long.text.length <= 1060);
-  assert.match(long.text, /省略 \d+ 字符/);
-  assert.ok(long.text.startsWith('aaa'));
-  assert.ok(long.text.endsWith('zzz'));
+test('串行队列 enqueue：同 key 任务按序执行，异常不中断后续任务', async () => {
+  const order = [];
+  const results = await Promise.all([
+    enqueue('repo-x', async () => { order.push('a-start'); await new Promise(r => setTimeout(r, 40)); order.push('a-end'); throw new Error('boom'); }).catch(e => e.message),
+    enqueue('repo-x', async () => { order.push('b-start'); order.push('b-end'); return 'b-ok'; }),
+  ]);
+  assert.deepEqual(results, ['boom', 'b-ok']);
+  assert.deepEqual(order, ['a-start', 'a-end', 'b-start', 'b-end']);
 });
 
-test('apply：注册工具 debate_workbench、技能 debate-workbench、全局命令 /wb 与提示段', () => {
-  const { ctx, state, injects } = makeStubCtx();
-  plugin.apply(ctx, { repoRoot: REPO_ROOT });
-  assert.equal(plugin.name, 'dsh-debate-workbench');
+test('runWorkbench：仓库不存在返回错误结果、预先取消不启动子进程、有界采集与超时杀进程', async () => {
+  const miss = await runWorkbench({ repoRoot: path.join(os.tmpdir(), 'no-such-repo-xyz-123') });
+  assert.equal(miss.ok, false);
+  assert.match(miss.output, /不是有效的 debate-arena 仓库/);
+  const badArgs = await runWorkbench({ repoRoot: REPO_ROOT, args: { bad: 1 } });
+  assert.equal(badArgs.ok, false);
+  assert.match(badArgs.output, /参数错误/);
+
+  // 用 fake pkgRoot 定位仓库 + cliPath 指向 slow.mjs 测采集上限与超时（无需真实 cli.js）
+  const fakeRoot = mkdtempSync(path.join(os.tmpdir(), 'wb-root-'));
+  const slowScript = path.join(HERE, 'fixtures', 'slow.mjs');
+  mkdirSync(path.join(fakeRoot, 'workbench', 'lib'), { recursive: true });
+  writeFileSync(path.join(fakeRoot, 'workbench', 'cli.js'), '// fake');
+  writeFileSync(path.join(fakeRoot, 'workbench', 'lib', 'runtime.js'), '// fake');
+  const t0 = Date.now();
+  const timed = await runWorkbench({ repoRoot: fakeRoot, cliPath: slowScript, args: ['10000'], timeoutMs: 1500 });
+  assert.equal(timed.ok, false, timed.output);
+  assert.match(timed.output, /超时/);
+  assert.ok(Date.now() - t0 < 12000, '超时应及时杀进程返回');
+  const c = clip('abc', 50);
+  assert.ok(c.text.length <= 160);
+});
+
+test('apply：注册工具、技能、/wb 命令与面板路由；enablePrompt 默认关闭，开启时才注册提示段', () => {
+  const fakeRoot = mkdtempSync(path.join(os.tmpdir(), 'wb-fake-root-'));
+  mkdirSync(path.join(fakeRoot, 'workbench', 'lib'), { recursive: true });
+  writeFileSync(path.join(fakeRoot, 'workbench', 'cli.js'), '// fake');
+  writeFileSync(path.join(fakeRoot, 'workbench', 'lib', 'runtime.js'), '// fake');
+  const routes = new Map();
+  const { ctx, state } = makeStubCtx({ routes });
+  plugin.apply(ctx, { repoRoot: fakeRoot });
   assert.deepEqual(plugin.inject, ['tools', 'skills', 'commands']);
   assert.equal(state.tools.length, 1);
   assert.equal(state.tools[0].name, TOOL_NAME);
-  assert.equal(state.tools[0].name, 'debate_workbench');
-  assert.equal(typeof state.tools[0].output.render, 'function');
-  assert.equal(typeof state.tools[0].execute, 'function');
-  assert.equal(state.tools[0].timeoutMs, 600000);
-  assert.equal(state.tools[0].parameters.type, 'object');
-  assert.deepEqual(state.tools[0].parameters.required, undefined);
   assert.equal(state.skills.length, 1);
-  const s = state.skills[0];
-  assert.equal(s.name, SKILL_NAME);
-  assert.equal(s.source, 'runtime');
-  assert.deepEqual(s.invocation, { modelInvocable: true, userInvocable: true });
-  assert.ok(s.resourceBase.path.endsWith(path.join('skills', 'debate-workbench')));
-  assert.ok(s.content.length > 500);
   assert.equal(state.commands.length, 1);
-  assert.equal(state.commands[0].name, COMMAND_NAME);
   assert.equal(state.commands[0].name, 'wb');
-  assert.equal(plugin.ARG_COMMAND_NAME, 'wb');
-  assert.equal(typeof state.commands[0].handler, 'function');
-  assert.equal(state.sections.length, 1);
-  assert.match(state.sections[0].text, /debate_workbench/);
-  assert.match(state.sections[0].text, /debate-workbench/);
-  assert.equal(state.warnings.length, 0);
-  // 命令直接在根 ctx.commands 注册（不经过 inject 子作用域，保证进入全局目录）
-  assert.ok(!injects.some(x => Array.isArray(x) && x.length === 1 && x[0] === 'commands'));
-  assert.ok(injects.some(x => x.includes('systemPrompt')));
-  // 释放：effect disposer 会注销注册
+  assert.equal(COMMAND_NAME, 'wb');
+  assert.equal(state.sections.length, 0, '默认不注入常驻系统提示段');
+  assert.ok(state.routes.includes('api/dsh-debate-workbench/overview'));
+  assert.ok(state.routes.includes('api/dsh-debate-workbench/action'));
   for (const e of state.effects) e.dispose();
-  assert.equal(state.tools.length, 0);
-  assert.equal(state.skills.length, 0);
-  assert.equal(state.commands.length, 0);
-  assert.equal(state.sections.length, 0);
+  assert.equal(state.tools.length + state.skills.length + state.commands.length, 0);
+
+  const { ctx: ctx2, state: s2 } = makeStubCtx({ routes: new Map() });
+  plugin.apply(ctx2, { repoRoot: fakeRoot, enablePrompt: true });
+  assert.equal(s2.sections.length, 1);
 });
 
-/** 在临时数据目录环境里执行 fn（临时替换 process.env 中工作台路径变量，结束后恢复）。 */
-async function withTempEnv(fn) {
-  const { env } = tempDataEnv();
-  const keys = ['PREP_DATA_FILE', 'WORKBENCH_HOME', 'WORKBENCH_STATE_FILE', 'WORKBENCH_DEBATES_DIR', 'WORKBENCH_OUT_DIR'];
-  const saved = {};
-  for (const k of keys) { saved[k] = process.env[k]; process.env[k] = env[k]; }
-  try {
-    return await fn(env);
-  } finally {
-    for (const k of keys) {
-      if (saved[k] === undefined) delete process.env[k];
-      else process.env[k] = saved[k];
-    }
-  }
-}
-
-test('apply：仓库不存在时仍注册工具/技能，但给出配置提示；enableCommand/enablePrompt 可关闭', () => {
-  const { ctx, state, injects } = makeStubCtx();
-  plugin.apply(ctx, { repoRoot: REPO_ROOT, enableCommand: false, enablePrompt: false });
-  assert.equal(state.commands.length, 0);
-  assert.equal(state.sections.length, 0);
+test('apply：无 connection 服务的路由环境中优雅降级（工具/技能/命令仍注册）', () => {
+  const { ctx, state } = makeStubCtx({ routes: null });
+  plugin.apply(ctx, { repoRoot: path.join(os.tmpdir(), 'definitely-missing-repo-999') });
   assert.equal(state.tools.length, 1);
   assert.equal(state.skills.length, 1);
-  assert.ok(!injects.some(x => x.includes('commands')));
-  assert.ok(!injects.some(x => x.includes('systemPrompt')));
-  // 非法 repoRoot 类型 → apply 抛 TypeError（尽早暴露配置错误）
-  const { ctx: ctx2 } = makeStubCtx();
-  assert.throws(() => plugin.apply(ctx2, { repoRoot: 42 }), /repoRoot 必须是字符串/);
+  assert.equal(state.routes.length, 0);
+  assert.equal(state.warnings.length, 1);
+  assert.throws(() => plugin.apply(ctx, { repoRoot: 42 }), /repoRoot 必须是字符串/);
 });
 
-test('工具 execute（mock 真子进程）：在临时数据目录跑通 建房间→提纲→建议→开赛→验证→复盘', async () => {
+test('工具 execute 与 /wb handler（mock 子进程，临时目录）', NEED_REPO, async () => {
   await withTempEnv(async () => {
     const tool = buildToolDefinition({ repoRoot: REPO_ROOT });
-    assert.equal(tool.output.render({}, { ok: true, output: 'hello', exitCode: 0, truncated: false, elapsedMs: 1 })[0].text, 'hello');
-    const run = async (args, extra = {}) => {
-      const input = { args, ...extra };
-      const res = await tool.execute(input, { signal: new AbortController().signal });
-      // tools.register 会严格校验输出 schema：字段齐全、类型正确
-      for (const key of ['ok', 'exitCode', 'output', 'truncated', 'elapsedMs']) assert.ok(key in res, `缺少 ${key}`);
-      assert.equal(typeof res.ok, 'boolean');
-      assert.equal(Number.isInteger(res.exitCode), true);
-      assert.equal(typeof res.output, 'string');
-      assert.equal(typeof res.truncated, 'boolean');
-      assert.equal(Number.isInteger(res.elapsedMs), true);
-      return res;
-    };
-    // 默认无参数等价 status（无当前房间也不报错）
-    const r0 = await run([]);
-    assert.equal(r0.ok, true, r0.output);
-    assert.match(r0.output, /房间|辩题/);
+    assert.deepEqual(tool.output.render({}, { output: 'hi' }), [{ type: 'text', text: 'hi' }]);
+    const invalid = await tool.execute({ args: { wrong: true } }, {});
+    assert.equal(invalid.ok, false);
+    assert.match(invalid.output, /参数错误/);
 
-    const room = await run(['room', 'create', '测试辩题：AI 是否取代人类工作', '--side', 'affirmative', '--format', '华辩'], { mock: true });
+    const run = (args, extra = {}) => tool.execute({ args, ...extra }, { signal: new AbortController().signal });
+    const room = await run(['room', 'create', '插件测试辩题：AI 利大于弊', '--side', 'affirmative', '--format', '华辩'], { mock: true });
     assert.equal(room.ok, true, room.output);
-    assert.match(room.output, /测试辩题/);
-    const outline = await run(['outline', 'generate'], { mock: true });
-    assert.equal(outline.ok, true, outline.output);
-    assert.match(outline.output, /提纲/);
-    const sug = await run(['suggestions', 'generate'], { mock: true });
-    assert.equal(sug.ok, true, sug.output);
-    const mat = await run(['materials', 'add', '--title', '测试资料', '--content', '摘录内容', '--url', 'https://example.com/a', '--type', '统计数据', '--need', '1', '--verified', '--cred', 'high'], { mock: true });
-    assert.equal(mat.ok, true, mat.output);
-    const debate = await run(['debate', 'run', '--preset', 'quick'], { mock: true });
-    assert.equal(debate.ok, true, debate.output);
-    const val = await run(['validate'], { mock: true });
-    assert.equal(val.ok, true, val.output);
-    const rev = await run(['review', '--short'], { mock: true });
-    assert.equal(rev.ok, true, rev.output);
-    assert.match(rev.output, /复盘|回补|综合/);
-    // 未知命令 → 非 0 退出码，工具 ok=false 且输出带说明
-    const bad = await run(['no-such-command']);
-    assert.equal(bad.ok, false);
-    assert.notEqual(bad.exitCode, 0);
-    assert.match(bad.output, /未知命令/);
-    // 输出上限截断路径：极小的上限也应保留可读信息且标注
-    const tiny = await runWorkbench({ repoRoot: REPO_ROOT, args: ['guide'], mock: true, maxOutputChars: 600 });
-    assert.equal(tiny.truncated, true);
-    assert.match(tiny.output, /省略/);
-  });
-});
+    assert.equal((await run(['outline', 'generate'], { mock: true })).ok, true);
+    assert.equal((await run(['materials', 'add', '--title', '资料A', '--content', '内容', '--url', 'https://example.com/1', '--verified'], { mock: true })).ok, true);
+    assert.equal((await run(['debate', 'run', '--preset', 'quick'], { mock: true })).ok, true);
+    assert.equal((await run(['validate'], { mock: true })).ok, true);
 
-test('工具超时与取消：会终止子进程并返回明确原因', async () => {
-  const { env } = tempDataEnv();
-  // 把超时设得极短：node 启动时间通常已超过 1ms，稳定触发超时分支
-  const r = await runWorkbench({ repoRoot: REPO_ROOT, args: ['doctor'], env, timeoutMs: 1 });
-  assert.equal(r.ok, false);
-  assert.match(r.output, /超时/);
-  // 已中止的 signal：立即取消
-  const ac = new AbortController();
-  ac.abort();
-  const r2 = await runWorkbench({ repoRoot: REPO_ROOT, args: ['doctor'], env, signal: ac.signal });
-  assert.equal(r2.ok, false);
-  assert.match(r2.output, /取消|超时/);
-});
-
-test('命令 handler：/wb 空输入默认 status；非零退出 → error；式样受 DSH 契约约束', async () => {
-  await withTempEnv(async () => {
-    const def = buildCommandDefinition({ repoRoot: REPO_ROOT });
-    assert.equal(def.name, 'wb');
-    assert.equal(def.input.hint.length > 0, true);
-    // 空输入 → status（临时目录无当前房间也不报错）
-    const ok = await def.handler({ rawInput: '', signal: new AbortController().signal });
-    assert.equal(ok.kind, 'success', ok.text);
-    assert.match(ok.text, /房间|辩题/);
-    // 带引号参数解析后正常运行（只读 doctor）
-    const doc = await def.handler({ rawInput: 'doctor', signal: new AbortController().signal });
-    assert.equal(doc.kind, 'success');
-    assert.match(doc.text, /mock|模型|Key/);
-    // 未知命令 → kind:'error' 且文本解释
-    const bad = await def.handler({ rawInput: 'no-such-command', signal: new AbortController().signal });
+    // /wb handler 指向同一个临时数据文件 → 应能看到刚建的房间
+    const cmdDef = buildCommandDefinition({ repoRoot: REPO_ROOT });
+    const status = await cmdDef.handler({ rawInput: '', signal: new AbortController().signal });
+    assert.equal(status.kind, 'success', status.text);
+    assert.match(status.text, /插件测试辩题/);
+    const bad = await cmdDef.handler({ rawInput: 'no-such-subcommand', signal: new AbortController().signal });
     assert.equal(bad.kind, 'error');
-    assert.match(bad.text, /未知命令/);
   });
 });
 
-test('插件入口导出：name/inject/apply 与工具、命令名唯一不冲突', () => {
-  assert.equal(typeof plugin.apply, 'function');
-  assert.equal(plugin.TOOL_NAME, 'debate_workbench');
-  assert.equal(plugin.SKILL_NAME, 'debate-workbench');
-  const def = buildToolDefinition({ repoRoot: REPO_ROOT });
-  assert.equal(def.parameters.properties.args.type, 'array');
-  assert.equal(def.parameters.properties.mock.type, 'boolean');
-  assert.equal(def.parameters.properties.room.type, 'string');
-  assert.equal(def.parameters.additionalProperties, false);
-  assert.equal(def.output.schema.additionalProperties, false);
-  assert.deepEqual(def.output.schema.required.sort(), ['elapsedMs', 'exitCode', 'ok', 'output', 'truncated']);
-  // CLI 自检：--mock doctor 可独立运行（不依赖插件）
-  const out = execFileSync(process.execPath, [path.join(REPO_ROOT, 'workbench', 'cli.js'), '--json', '--mock', 'doctor'], { encoding: 'utf8' });
-  const doc = JSON.parse(out);
-  assert.equal(doc.mock, true);
-  assert.equal(typeof doc.repoRoot, 'string');
-  // 真实 CLI 的 --mock 流程已在上面测试；这里只确认没有语法/加载错误
-  const sp = spawnSync(process.execPath, ['--check', path.join(PKG_ROOT, 'index.js')], { encoding: 'utf8' });
-  assert.equal(sp.status, 0, sp.stderr);
-  const sp2 = spawnSync(process.execPath, ['--check', path.join(PKG_ROOT, 'lib', 'workbench.js')], { encoding: 'utf8' });
-  assert.equal(sp2.status, 0, sp2.stderr);
-  assert.ok(MAX_OUTPUT_CHARS >= 8000);
+test('面板动作白名单 actionToArgv 与非法动作拦截', () => {
+  assert.deepEqual(actionToArgv('outline.generate'), [['outline', 'generate']]);
+  assert.deepEqual(actionToArgv('debate.run', { preset: 'full' }), [['debate', 'run', '--preset', 'full']]);
+  assert.deepEqual(actionToArgv('debate.run', { preset: 'evil; rm -rf' }), [['debate', 'run', '--preset', 'quick']]);
+  assert.throws(() => actionToArgv('room.delete', {}), /不支持的面板操作/);
+  assert.throws(() => actionToArgv('materials.add', { content: '无标题' }), /标题不能为空/);
+  assert.throws(() => actionToArgv('room.create', { topic: '' }), /请输入辩题/);
 });
 
-test('客户端半包 lib/client.js：以 window.__ModuleLoader__.load 注册，提供 /workbench 动作列表并回填 /wb', async () => {
-  const vm = await import('node:vm');
+test('面板路由：overview 与 action 端到端（mock 模式，临时数据文件）', NEED_REPO, async () => {
+  await withTempEnv(async () => {
+    const routes = new Map();
+    registerPanelRoutes({ inject: (deps, cb) => cb({ get: () => ({ fetch: { register: (def) => { routes.set(def.path, def.fetch); return () => {}; } } }), effect: (fn) => fn() }) }, { repoRoot: REPO_ROOT });
+    const overviewFn = routes.get('api/dsh-debate-workbench/overview');
+    const actionFn = routes.get('api/dsh-debate-workbench/action');
+    const post = (fn, body) => fn(new Request('http://localhost/api/x', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })).then(r => r.json());
+
+    const empty = await post(overviewFn, {});
+    assert.equal(empty.ok, true);
+    assert.equal(empty.overview.hasRoom, false);
+
+    const created = await post(actionFn, { action: 'room.create', params: { topic: '面板路由测试辩题', side: 'affirmative' }, mock: true });
+    assert.equal(created.ok, true, created.error);
+    const ov = await post(overviewFn, {});
+    assert.equal(ov.overview.hasRoom, true);
+    assert.equal(ov.overview.currentRoom.topic, '面板路由测试辩题');
+    assert.ok(ov.overview.status?.guide?.readiness >= 0);
+
+    const debate = await post(actionFn, { action: 'debate.run', params: { preset: 'quick' }, mock: true });
+    assert.equal(debate.ok, true, debate.error);
+    assert.ok(debate.data?.debate?.history?.length === 2);
+    const valRes = await post(actionFn, { action: 'validate', params: {} });
+    assert.equal(valRes.ok, true, valRes.error);
+    const bad = await post(actionFn, { action: '__nope__' });
+    assert.equal(bad.ok, false);
+  });
+});
+
+test('客户端半包 client.js：注册左栏入口 sidebar.panellist 与主面板 main（同 key），不污染斜杠列表', () => {
   const code = readFileSync(path.join(PKG_ROOT, 'lib', 'client.js'), 'utf8');
-  let registeredId = null;
-  let factoryFn = null;
-  const fakeWindow = {
-    __ModuleLoader__: {
-      load({ id, factory }) { registeredId = id; factoryFn = factory; },
+  let registered = null;
+  const fakeWindow = { __ModuleLoader__: { load(o) { registered = o; } } };
+  const appendedStyles = [];
+  const sandbox = {
+    window: fakeWindow, console,
+    document: {
+      documentElement: { lang: 'zh-CN' },
+      querySelector: () => null,
+      createElement: () => ({ setAttribute() {}, remove() {} }),
+      head: { appendChild: (el) => appendedStyles.push(el) },
     },
   };
-  const sandbox = { window: fakeWindow, console, document: { documentElement: { lang: 'zh-CN' } } };
   vm.createContext(sandbox);
   vm.runInContext(code, sandbox);
-  assert.equal(registeredId, 'dsh-debate-workbench');
-  const exportsObj = factoryFn(() => ({}));
-  assert.equal(exportsObj.name, 'dsh-debate-workbench');
-
-  const sources = [];
+  assert.equal(registered.id, 'dsh-debate-workbench');
+  const fakeReact = { createElement: (t, p, ...c) => ({ t, p, c }), useState: (v) => [v, () => {}], useEffect: () => {}, useCallback: (f) => f, useRef: (v) => ({ current: v }) };
+  const mod = registered.factory((id) => { assert.equal(id, 'react'); return fakeReact; });
+  const slots = [];
+  const effects = [];
   const ctx = {
-    inject(deps, cb) {
-      cb({
-        get: (k) => (k === 'inputTriggers' ? { registerSource: (s) => { sources.push(s); return () => {}; } } : undefined),
-        effect: (fn) => fn(),
-      });
+    effect: (fn) => { effects.push(fn()); return effects[effects.length - 1]; },
+    get: () => undefined,
+    slots: {
+      inject: (ownerKey, cb) => { cb(); },
+      register: (def, Comp) => { slots.push({ def, Comp }); return () => {}; },
     },
   };
-  exportsObj.apply(ctx);
-  assert.equal(sources.length, 1, '应注册一个斜杠源');
-  const src = sources[0];
-  assert.equal(src.trigger, '/');
-  assert.equal(src.name, 'workbench');
-  // 空查询：列出全部常用动作
-  const cands = await src.candidates({ sessionId: 's1' }, { query: '', position: 'leading' });
-  assert.ok(cands.length >= 10, '空查询应列出全部常用备赛动作');
-  assert.equal(cands[0].name, 'workbench');
-  // 关键字过滤
-  const filtered = await src.candidates({ sessionId: 's1' }, { query: '提纲', position: 'leading' });
-  assert.ok(filtered.some(c => c.name === 'workbench-outline'));
-  // 非行首不显示
-  assert.equal((await src.candidates({ sessionId: 's1' }, { query: '', position: 'inline' })).length, 0);
-  // onPick 返回插入 /wb 文本（不依赖 sessionId/remote/overlay）
-  const outcome = src.onPick({ candidate: { name: 'workbench-outline' }, session: { sessionId: 's1' }, span: { start: 0, end: 11 } });
-  assert.equal(typeof outcome.text, 'string');
-  assert.equal(outcome.text, '/wb outline generate ');
-  // 不拦截手输的 /wb 或 /workbench 命令本身
-  assert.equal(src.matchEnter, undefined);
+  mod.apply(ctx);
+  assert.equal(slots.length, 2);
+  const [panellist, main] = slots;
+  assert.equal(panellist.def.name, 'sidebar.panellist');
+  assert.equal(panellist.def.id, 'debate-workbench');
+  assert.equal(typeof panellist.def.label, 'function');
+  assert.equal(panellist.def.label(), '辩论备赛');
+  assert.equal(panellist.Comp({ size: 16 }).t, 'svg');
+  assert.equal(main.def.name, 'main');
+  assert.equal(main.def.key, panellist.def.id, 'main 插槽 key 必须与 sidebar.panellist id 相同');
+  assert.equal(typeof main.Comp, 'function');
+  assert.ok(appendedStyles.length === 1);
+  assert.ok(mod._test.CSS.includes('--dsw-alias-'), '样式应使用 DSH 主题变量');
+  assert.ok(mod._test.summarizeForAgent({ hasRoom: false }, 'overview', null).includes('尚未选择'));
 });

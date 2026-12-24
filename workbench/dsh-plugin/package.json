@@ -1,8 +1,8 @@
 {
   "name": "dsh-debate-workbench",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
-  "description": "debate-arena 终端备赛工作台（DeepSeek-Harness 插件）：输入框斜杠菜单 /workbench（动作面板）与 /wb（参数命令）、模型工具 debate_workbench、内嵌技能 debate-workbench，在 DSH 里一步步走完备赛闭环。",
+  "description": "debate-arena 备赛工作台 DSH 插件：左侧栏「辩论备赛」主面板（一键走完提纲、资料、模拟开赛、验证与复盘）+ 模型工具 debate_workbench + /wb 命令 + 技能。",
   "type": "module",
   "license": "MIT",
   "main": "./index.js",
@@ -37,9 +37,8 @@
     "client": {
       "platform": "web",
       "inject": [
-        "@deepseek-ai/dsh-client-ui-input-trigger",
-        "@deepseek-ai/dsh-client-ui-conversation",
-        "@deepseek-ai/dsh-client-connection"
+        "@deepseek-ai/dsh-client-ui-sidebar",
+        "@deepseek-ai/dsh-client-ui-layout"
       ]
     }
   },
