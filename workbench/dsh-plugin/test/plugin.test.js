@@ -1,4 +1,4 @@
-/**
+﻿/**
  * dsh-debate-workbench 插件测试（node --test）。
  * 覆盖：包清单/patch/展示资源、技能解析、参数规范化、仓库定位、
  * 用桩 ctx 验证 apply 的资源注册（工具/技能/命令/提示段），以及工具/命令的
@@ -368,7 +368,7 @@ test('插件入口导出：name/inject/apply 与工具、命令名唯一不冲�
   assert.ok(MAX_OUTPUT_CHARS >= 8000);
 });
 
-test('客户端半包 lib/client.js：以 window.__ModuleLoader__.load 注册，提供 /workbench 源与动作菜单', async () => {
+test('客户端半包 lib/client.js：以 window.__ModuleLoader__.load 注册，提供 /workbench 动作列表并回填 /wb', async () => {
   const vm = await import('node:vm');
   const code = readFileSync(path.join(PKG_ROOT, 'lib', 'client.js'), 'utf8');
   let registeredId = null;
@@ -378,50 +378,20 @@ test('客户端半包 lib/client.js：以 window.__ModuleLoader__.load 注册，
       load({ id, factory }) { registeredId = id; factoryFn = factory; },
     },
   };
-  // 假 React：createElement 返回描述对象即可（不需要真渲染）
-  const fakeReact = {
-    createElement: (type, props) => ({ type, props: props || {} }),
-    useState: (init) => [init, () => {}],
-    useEffect: () => {},
-    useRef: (v) => ({ current: v }),
-  };
-  const sandbox = { window: fakeWindow, console, document: { addEventListener() {}, removeEventListener() {}, documentElement: { lang: 'zh-CN' } }, setTimeout, clearTimeout };
+  const sandbox = { window: fakeWindow, console, document: { documentElement: { lang: 'zh-CN' } } };
   vm.createContext(sandbox);
   vm.runInContext(code, sandbox);
   assert.equal(registeredId, 'dsh-debate-workbench');
-  assert.equal(typeof factoryFn, 'function');
-  const exportsObj = factoryFn((name) => (name === 'react' ? fakeReact : {}));
+  const exportsObj = factoryFn(() => ({}));
   assert.equal(exportsObj.name, 'dsh-debate-workbench');
-  assert.deepEqual(Array.from(exportsObj.inject), ['slots']);
-  assert.ok(exportsObj.ACTIONS.length >= 10, '应有至少 10 个常用备赛动作');
-  // filterActions 过滤中文与命令关键字
-  assert.ok(exportsObj.filterActions('提纲').every(a => (a.label + a.desc + a.args).includes('提纲') || a.label.includes('提纲')));
-  assert.equal(exportsObj.filterActions('nonexistent-xyz').length, 0);
 
-  // 模拟客户端 apply：验证 inputTriggers 注册、菜单候选与 onPick 行为
   const sources = [];
-  const overlays = [];
-  const remoteCalls = [];
   const ctx = {
     inject(deps, cb) {
-      const sub = {
+      cb({
         get: (k) => (k === 'inputTriggers' ? { registerSource: (s) => { sources.push(s); return () => {}; } } : undefined),
-        inputTriggers: { registerSource: (s) => { sources.push(s); return () => {}; } },
-        remote: {
-          commands: {
-            async execute(sid, line, atts) { remoteCalls.push({ sid, line, atts }); return { ok: true, value: { result: { kind: 'success', text: 'ok' } } }; },
-          },
-        },
         effect: (fn) => fn(),
-      };
-      return cb(sub);
-    },
-    slots: {
-      inject: (slot, cb) => {
-        cb();
-        // 直接执行注册回调
-      },
-      register: (def, Comp) => { overlays.push({ def, Comp }); return () => {}; },
+      });
     },
   };
   exportsObj.apply(ctx);
@@ -429,22 +399,19 @@ test('客户端半包 lib/client.js：以 window.__ModuleLoader__.load 注册，
   const src = sources[0];
   assert.equal(src.trigger, '/');
   assert.equal(src.name, 'workbench');
-  const cands = await src.candidates({ sessionId: 's1' }, { query: 'work', position: 'leading' });
-  assert.equal(cands.length, 1);
+  // 空查询：列出全部常用动作
+  const cands = await src.candidates({ sessionId: 's1' }, { query: '', position: 'leading' });
+  assert.ok(cands.length >= 10, '空查询应列出全部常用备赛动作');
   assert.equal(cands[0].name, 'workbench');
-  assert.equal(cands[0].label, '辩论备赛');
-  assert.ok(cands[0].icon, '菜单项应带图标');
-  const inline = await src.candidates({ sessionId: 's1' }, { query: 'work', position: 'inline' });
-  assert.equal(Array.isArray(inline), true);
-  assert.equal(inline.length, 0, '非行首不显示');
-  // 回车 /workbench 触发打开面板
-  const enterRes = await src.matchEnter({ sessionId: 's1' }, '/workbench');
-  assert.equal(enterRes, 'handled');
-  assert.equal(exportsObj.store.get().open, true);
-  assert.equal(exportsObj.store.get().sessionId, 's1');
-  exportsObj.store.close();
-  assert.equal(exportsObj.store.get().open, false);
-  // 非 /workbench 不拦截
-  assert.equal(await src.matchEnter({ sessionId: 's1' }, '/other'), undefined);
-  void overlays;
+  // 关键字过滤
+  const filtered = await src.candidates({ sessionId: 's1' }, { query: '提纲', position: 'leading' });
+  assert.ok(filtered.some(c => c.name === 'workbench-outline'));
+  // 非行首不显示
+  assert.equal((await src.candidates({ sessionId: 's1' }, { query: '', position: 'inline' })).length, 0);
+  // onPick 返回插入 /wb 文本（不依赖 sessionId/remote/overlay）
+  const outcome = src.onPick({ candidate: { name: 'workbench-outline' }, session: { sessionId: 's1' }, span: { start: 0, end: 11 } });
+  assert.equal(typeof outcome.text, 'string');
+  assert.equal(outcome.text, '/wb outline generate ');
+  // 不拦截手输的 /wb 或 /workbench 命令本身
+  assert.equal(src.matchEnter, undefined);
 });

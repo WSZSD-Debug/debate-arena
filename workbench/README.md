@@ -79,7 +79,7 @@ node workbench/cli.js --mock review
 
 | 入口 | 用法 |
 |---|---|
-| 斜杠菜单 `/workbench` | 在输入框输入 `/` 选「辩论备赛」（或输入 `/workbench` 回车），弹出备赛动作面板（总览 / 引导 / 提纲 / 检索建议 / 资料 / 模拟开赛 / 验证 / 复盘 / 导出），点选即在会话里出结果卡片 |
+| 斜杠菜单 `/workbench` | 在输入框输入 `/` 选「辩论备赛」（或输入 `/workbench` 回车），在斜杠列表里列出常用备赛动作，点选后把对应 `/wb …` 命令填入输入框，回车即执行并出结果卡片 |
 | 参数命令 `/wb` | Host 全局命令，传任意参数：`/wb`（默认 `status`）、`/wb guide`、`/wb materials list`、`/wb --mock debate run --preset quick` |
 | 技能 `/debate-workbench` | 在 `/` 列表里选择（或输入 `/debate-workbench`），注入第 0–8 步备赛说明，Agent 一步步带你做 |
 | 模型工具 `debate_workbench` | Agent 在对话里直接调用，参数 `args` 是工作台 CLI 参数数组（如 `["status"]`、`["guide"]`、`["outline","generate"]`、`["debate","run","--preset","quick"]`）；`mock:true` 离线演示，`room` 临时指定房间 |
