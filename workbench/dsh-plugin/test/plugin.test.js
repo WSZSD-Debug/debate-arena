@@ -1,4 +1,4 @@
-/**
+﻿/**
  * dsh-debate-workbench 插件测试（v0.3.0 主面板版）。
  * 支持两种环境：
  *  1. 位于 debate-arena/workbench/dsh-plugin（或设置 DEBATE_ARENA_ROOT）→ 跑全部用例（含真实 mock 子进程闭环）；
@@ -224,8 +224,8 @@ test('apply：注册工具、技能、/wb 命令与面板路由；enablePrompt �
   assert.equal(state.commands[0].name, 'wb');
   assert.equal(COMMAND_NAME, 'wb');
   assert.equal(state.sections.length, 0, '默认不注入常驻系统提示段');
-  assert.ok(state.routes.includes('api/dsh-debate-workbench/overview'));
-  assert.ok(state.routes.includes('api/dsh-debate-workbench/action'));
+  assert.ok(state.routes.includes('/api/dsh-debate-workbench/overview'));
+  assert.ok(state.routes.includes('/api/dsh-debate-workbench/action'));
   for (const e of state.effects) e.dispose();
   assert.equal(state.tools.length + state.skills.length + state.commands.length, 0);
 
@@ -283,8 +283,8 @@ test('面板路由：overview 与 action 端到端（mock 模式，临时数据�
   await withTempEnv(async () => {
     const routes = new Map();
     registerPanelRoutes({ inject: (deps, cb) => cb({ get: () => ({ fetch: { register: (def) => { routes.set(def.path, def.fetch); return () => {}; } } }), effect: (fn) => fn() }) }, { repoRoot: REPO_ROOT });
-    const overviewFn = routes.get('api/dsh-debate-workbench/overview');
-    const actionFn = routes.get('api/dsh-debate-workbench/action');
+    const overviewFn = routes.get('/api/dsh-debate-workbench/overview');
+    const actionFn = routes.get('/api/dsh-debate-workbench/action');
     const post = (fn, body) => fn(new Request('http://localhost/api/x', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })).then(r => r.json());
 
     const empty = await post(overviewFn, {});

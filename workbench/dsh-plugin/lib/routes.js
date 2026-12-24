@@ -239,11 +239,14 @@ export async function executePanelAction({ repoRoot, pkgRoot = PKG_ROOT, action,
 
 /** 注册面板数据接口（走 DSH 原生 connection.fetch 路由，自带鉴权与同源，不在聊天留痕）。 */
 export function registerPanelRoutes(ctx, { repoRoot } = {}) {
-  const routeBase = 'api/dsh-debate-workbench';
+  const routeBase = '/api/dsh-debate-workbench';
   ctx.inject(['connection'], (connCtx) => {
     const connection = connCtx.get ? connCtx.get('connection') : connCtx.connection;
     const registerFn = typeof connection?.fetch?.register === 'function' ? connection.fetch.register.bind(connection.fetch) : null;
-    if (!registerFn) return;
+    if (!registerFn) {
+      ctx.logger?.warn?.('[dsh-debate-workbench] connection.fetch.register 不可用，面板接口未注册');
+      return;
+    }
     const registerOne = (subpath, handler) => {
       connCtx.effect(
         () => registerFn({

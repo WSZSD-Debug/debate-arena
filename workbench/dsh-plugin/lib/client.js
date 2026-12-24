@@ -193,7 +193,7 @@ table.dw-table td{padding:9px 10px;border-bottom:1px solid var(--dsw-alias-borde
       }, [busy]);
 
       const refreshOverview = useCallback(async () => {
-        const r = await postJson('api/dsh-debate-workbench/overview', {});
+        const r = await postJson('/api/dsh-debate-workbench/overview', {});
         if (!mountRef.current) return;
         if (r.ok) {
           setOverview(r.overview);
@@ -210,7 +210,7 @@ table.dw-table td{padding:9px 10px;border-bottom:1px solid var(--dsw-alias-borde
         setError(null);
         setNotice('');
         try {
-          const r = await postJson('api/dsh-debate-workbench/action', { action, params, mock: stateRef.current.mockMode });
+          const r = await postJson('/api/dsh-debate-workbench/action', { action, params, mock: stateRef.current.mockMode });
           if (!mountRef.current) return r;
           if (r.ok) {
             setLastResult({ action, label, durationMs: r.durationMs, text: typeof r.text === 'string' ? r.text : '', summaryText: typeof r.text === 'string' ? r.text : JSON.stringify(r.data || {}).slice(0, 500) });
@@ -229,56 +229,47 @@ table.dw-table td{padding:9px 10px;border-bottom:1px solid var(--dsw-alias-borde
         }
       }, [refreshOverview]);
 
-      // 切换页签时按需拉取该页数据
-      const switchTab = async (next) => {
+      // 页签数据读取用一个独立的非阻塞提示（不与主操作 busy 混用，避免切页签抢掉进行中任务的 loading 状态）
+      const switchTab = (next) => {
         setTab(next);
         setError(null);
         setConfirmDel(null);
-        if (next === 'overview') { await refreshOverview(); return; }
-        if (next === 'outline') {
-          setBusy('加载提纲');
-          try {
-            const o = await runAction('outline.get', {}, '加载提纲');
-            if (o.ok) {
+        const loadData = async () => {
+          if (next === 'overview') { await refreshOverview(); return; }
+          if (next === 'outline') {
+            const o = await postJson('/api/dsh-debate-workbench/action', { action: 'outline.get', params: {}, mock: stateRef.current.mockMode });
+            if (o.ok && mountRef.current) {
               setOutline(o.data?.dossier || null);
-              const sg = await runAction('suggestions.list', {}, '加载检索建议');
-              if (sg.ok) setSuggestions(sg.data);
+              const sg = await postJson('/api/dsh-debate-workbench/action', { action: 'suggestions.list', params: {}, mock: stateRef.current.mockMode });
+              if (sg.ok && mountRef.current) setSuggestions(sg.data);
             }
-          } finally { setBusy(''); }
-          return;
-        }
-        if (next === 'materials') {
-          setBusy('加载资料');
-          try {
-            const m = await runAction('materials.list', {}, '加载资料');
-            if (m.ok) setMaterials(m.data?.materials || []);
-          } finally { setBusy(''); }
-          return;
-        }
-        if (next === 'debate') {
-          setBusy('加载辩论记录');
-          try {
-            const d = await runAction('debate.list', {}, '加载辩论列表');
+            return;
+          }
+          if (next === 'materials') {
+            const m = await postJson('/api/dsh-debate-workbench/action', { action: 'materials.list', params: {}, mock: stateRef.current.mockMode });
+            if (m.ok && mountRef.current) setMaterials(m.data?.materials || []);
+            return;
+          }
+          if (next === 'debate') {
+            const d = await postJson('/api/dsh-debate-workbench/action', { action: 'debate.list', params: {}, mock: stateRef.current.mockMode });
             const list = d.ok ? (d.data?.debates || []) : [];
-            setDebates(list);
+            if (mountRef.current) setDebates(list);
             if (list.length > 0) {
-              const full = await runAction('debate.show', { id: list[0].id }, '加载辩论详情');
-              if (full.ok) setActiveDebate(full.data?.debate || full.data || null);
-            } else {
+              const full = await postJson('/api/dsh-debate-workbench/action', { action: 'debate.show', params: { id: list[0].id }, mock: stateRef.current.mockMode });
+              if (full.ok && mountRef.current) setActiveDebate(full.data?.debate || full.data || null);
+            } else if (mountRef.current) {
               setActiveDebate(null);
             }
-          } finally { setBusy(''); }
-          return;
-        }
-        if (next === 'review') {
-          setBusy('加载复盘数据');
-          try {
-            const r = await runAction('review', {}, '加载复盘');
-            if (r.ok) setReview(r.data || null);
-            const doc = await runAction('doctor', {}, '环境自检');
-            if (doc.ok) setDoctor(doc.data || null);
-          } finally { setBusy(''); }
-        }
+            return;
+          }
+          if (next === 'review') {
+            const r = await postJson('/api/dsh-debate-workbench/action', { action: 'review', params: {}, mock: stateRef.current.mockMode });
+            if (r.ok && mountRef.current) setReview(r.data || null);
+            const doc = await postJson('/api/dsh-debate-workbench/action', { action: 'doctor', params: {}, mock: stateRef.current.mockMode });
+            if (doc.ok && mountRef.current) setDoctor(doc.data || null);
+          }
+        };
+        loadData().catch(e => { if (mountRef.current) setError(e.message || String(e)); });
       };
 
       const onCreateRoom = async (e) => {
@@ -352,7 +343,7 @@ table.dw-table td{padding:9px 10px;border-bottom:1px solid var(--dsw-alias-borde
       const tabBar = h('div', { className: 'dw-tabs' }, tabs.map(([id, label]) =>
         h('button', {
           key: id, className: 'dw-tab' + (tab === id ? ' dw-tab-on' : ''),
-          disabled: Boolean(busy), onClick: () => switchTab(id),
+          onClick: () => switchTab(id),
         }, label)));
 
       const notices = [];
@@ -437,7 +428,7 @@ table.dw-table td{padding:9px 10px;border-bottom:1px solid var(--dsw-alias-borde
             h('button', { key: 'm', className: 'dw-btn', onClick: () => switchTab('materials') }, '管理共享资料'),
             h('button', { key: 'd', className: 'dw-btn', onClick: () => switchTab('debate') }, '去模拟开赛'),
           ]),
-          lastResult?.text ? h('div', null, [
+            lastResult?.text ? h('div', null, [
             h('div', { className: 'dw-section-title' }, `最近输出（${lastResult.label}）`, h('button', { className: 'dw-btn dw-btn-sm', onClick: () => setShowRaw(!showRaw) }, showRaw ? '收起' : '展开')),
             showRaw ? h('div', { className: 'dw-mono' }, lastResult.text) : null,
           ]) : null,
@@ -448,27 +439,32 @@ table.dw-table td{padding:9px 10px;border-bottom:1px solid var(--dsw-alias-borde
         if (!overview?.hasRoom) return h('div', { className: 'dw-empty' }, '请先选择或新建一个备赛房间。');
         const d = outline;
         const args = d?.arguments || [];
+        const hasOutline = Boolean(d && args.length > 0);
         const sug = suggestions?.suggestions || suggestions?.items || [];
         return h('div', null, [
           h('div', { className: 'dw-banner' }, [
-            h('span', null, d ? `已生成提纲 v${d.outlineVersion || 1} · 论点 ${args.length} 个 · 生成于 ${fmtTime(d.generatedAt)}` : '尚未生成论点提纲'),
+            h('span', null, hasOutline ? `已生成提纲 v${d.outlineVersion || 1} · 论点 ${args.length} 个 · 生成于 ${fmtTime(d.generatedAt)}` : '尚未生成论点提纲（点击右侧「生成论点提纲」开始）'),
             h('div', { style: { display: 'flex', gap: 8 } }, [
               busyBadge,
               h('button', { className: 'dw-btn dw-btn-sm', disabled: Boolean(busy), onClick: async () => {
                 setBusy('加载提纲'); const o = await runAction('outline.get', {}, '加载提纲'); if (o.ok) setOutline(o.data?.dossier || null); setBusy('');
               } }, '刷新'),
               h('button', { className: 'dw-btn dw-btn-primary dw-btn-sm', disabled: Boolean(busy), onClick: async () => {
-                setBusy('正在生成论点提纲（真实模型约 30–120 秒）');
+                setBusy(`正在生成论点提纲（${mockMode ? '离线演示' : '真实模型约 30–120 秒'}）`);
                 try { const r = await runAction('outline.generate', {}, '生成提纲'); if (r.ok) setOutline(r.data?.room?.dossier || null); } finally { setBusy(''); }
-              } }, d ? '重新生成提纲' : '生成论点提纲'),
+              } }, hasOutline ? '重新生成提纲' : '生成论点提纲'),
             ]),
           ]),
-          !d ? h('div', { className: 'dw-empty' }, '还没有提纲。点击右上角「生成论点提纲」，或开启离线演示模式先体验流程。') : h('div', null, [
+          !hasOutline ? h('div', { className: 'dw-empty' }, '还没有生成论点。点击右上角「生成论点提纲」，或开启离线演示模式先体验流程。') : h('div', null, [
             (d.criterion || (d.definitions && Object.keys(d.definitions).length)) ? h('div', { className: 'dw-card', style: { marginBottom: 12 } }, [
               h('div', { className: 'dw-card-title', style: { fontWeight: 600, fontSize: 13, opacity: 1 } }, '定义与判准'),
-              h('div', { style: { lineHeight: 1.65, fontSize: 12.5 } },
-                typeof d.criterion === 'string' ? d.criterion : JSON.stringify(d.criterion).slice(0, 800)),
-              d.definitions ? h('div', { className: 'dw-muted', style: { marginTop: 6 } }, '定义：' + (typeof d.definitions === 'string' ? d.definitions : Object.entries(d.definitions).map(([k, v]) => `${k}：${typeof v === 'string' ? v : JSON.stringify(v)}`).join('；')).slice(0, 600)) : null,
+              d.criterion ? h('div', { style: { lineHeight: 1.65, fontSize: 12.5 } },
+                typeof d.criterion === 'string' ? d.criterion
+                  : (d.criterion.main || d.criterion.text || JSON.stringify(d.criterion)).slice(0, 900)) : null,
+              Array.isArray(d.criterion?.alternatives) && d.criterion.alternatives.length ? h('div', { className: 'dw-muted', style: { marginTop: 4 } }, '备选判准：' + d.criterion.alternatives.map(x => typeof x === 'string' ? x : (x.text || JSON.stringify(x))).join('；').slice(0, 400)) : null,
+              d.definitions ? h('div', { className: 'dw-muted', style: { marginTop: 6, lineHeight: 1.6 } }, '定义：' + (typeof d.definitions === 'string' ? d.definitions
+                : (Array.isArray(d.definitions) ? d.definitions.map(x => typeof x === 'string' ? x : `${x.term || x.keyword || ''}：${x.definition || x.text || ''}`).join('；')
+                  : Object.values(d.definitions).map(v => typeof v === 'string' ? v : `${v.term || ''}：${v.definition || ''}`).join('；'))).slice(0, 700)) : null,
             ]) : null,
             h('div', { className: 'dw-section-title' }, `论点树（${args.length} 个论点）`),
             args.length === 0 ? h('div', { className: 'dw-muted' }, '暂无论点树字段（可展开下方原始数据查看）') : args.map((a, i) => h('div', { key: a.id || i, className: 'dw-card', style: { marginBottom: 10 } }, [
